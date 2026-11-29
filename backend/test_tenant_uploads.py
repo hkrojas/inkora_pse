@@ -117,6 +117,47 @@ def test_upload_payment_qr_invalidates_cached_quotation_pdfs(db_session, monkeyp
     assert quote.sunat_pdf_url is None
 
 
+def test_upload_logo_invalidates_only_quotation_pdfs(db_session, monkeypatch):
+    tenant = make_tenant(db_session, "LG02")
+    admin = make_user(db_session, tenant, email="logo-admin-2@test.com", rol="admin")
+    cliente = make_cliente(db_session, tenant, "LG02")
+    invoice = make_cotizacion(
+        db_session, tenant, admin, cliente,
+        document_kind="fiscal_document", tipo_comprobante="01",
+    )
+    invoice.serie = "FA01"
+    db_session.commit()
+    quote = make_cotizacion(db_session, tenant, admin, cliente)
+    quote.sunat_pdf_url = "r2-private://inkora-documents/cotizaciones/tenant_1/COT-000001.pdf"
+    invoice.sunat_pdf_url = "r2-private://inkora-documents/cotizaciones/tenant_1/FA01-000001.pdf"
+    db_session.commit()
+    client = _client_for_user(db_session, admin)
+
+    def fake_upload_to_storage(
+        file_bytes,
+        folder_name,
+        filename,
+        content_type,
+        *,
+        visibility="private",
+        allow_overwrite=True,
+    ):
+        return f"https://cdn.test/inkora-public-assets/{folder_name}/{filename}"
+
+    monkeypatch.setattr(tenants_router.storage_service, "upload_to_storage", fake_upload_to_storage)
+
+    response = client.post(
+        "/users/upload-logo",
+        files={"file": ("logo.png", _png_bytes(), "image/png")},
+    )
+
+    assert response.status_code == 200
+    db_session.refresh(quote)
+    db_session.refresh(invoice)
+    assert quote.sunat_pdf_url is None
+    assert invoice.sunat_pdf_url == "r2-private://inkora-documents/cotizaciones/tenant_1/FA01-000001.pdf"
+
+
 def test_upload_logo_updates_tenant_logo_without_500(db_session, monkeypatch):
     tenant = make_tenant(db_session, "LG01")
     admin = make_user(db_session, tenant, email="logo-admin@test.com", rol="admin")

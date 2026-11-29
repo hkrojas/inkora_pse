@@ -350,6 +350,9 @@ async def upload_logo(
         if tenant:
             tenant.logo_filename = asset_reference
             db.commit()
+            # Igual que con el QR de cobro: las cotizaciones con PDF guardado
+            # se regeneran con el logo nuevo. Los comprobantes no se tocan.
+            crud.invalidate_tenant_quotation_pdfs(db, current_user.tenant_id)
 
         return {"url": storage_service.resolve_public_asset_url(asset_reference)}
     except HTTPException:
