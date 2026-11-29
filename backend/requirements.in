@@ -21,6 +21,7 @@ qrcode[pil]
 Pillow
 openpyxl
 supabase
+boto3
 xmltodict
 signxml
 zeep

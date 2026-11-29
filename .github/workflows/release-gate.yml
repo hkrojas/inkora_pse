@@ -18,7 +18,7 @@ concurrency:
 jobs:
   # Keep this required check stable, including when prior evidence is reused.
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # ubuntu-latest pasó a 26.04 y Playwright aún no soporta chromium ahí
     timeout-minutes: 45
     env:
       ENVIRONMENT: test

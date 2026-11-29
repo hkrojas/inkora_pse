@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from database import activate_tenant_context, reset_tenant_context, without_tenant_filter
+from services.storage_service import resolve_public_asset_url
 import models
 
 
@@ -37,7 +38,11 @@ def asset_view(asset: models.CatalogAsset | None):
         "width": asset.width,
         "height": asset.height,
         "variants": {
-            width: f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/{quote(asset.bucket)}/{quote(data['object_key'])}"
+            width: (
+                resolve_public_asset_url(f"r2-public://{asset.bucket}/{data['object_key']}")
+                if asset.storage_provider == "r2"
+                else f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/{quote(asset.bucket)}/{quote(data['object_key'])}"
+            )
             for width, data in variants.items()
         },
     }

@@ -126,9 +126,11 @@ class Tenant(Base):
 
     @property
     def payment_qr_filename(self):
+        from services.storage_service import resolve_public_asset_url
+
         for method in self.bank_accounts or []:
             if isinstance(method, dict) and method.get("tipo") == "payment_qr_image":
-                return method.get("url") or method.get("payment_qr_filename")
+                return resolve_public_asset_url(method.get("url") or method.get("payment_qr_filename"))
         return None
 
 

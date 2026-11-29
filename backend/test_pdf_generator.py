@@ -798,6 +798,67 @@ def _make_png_bytes() -> bytes:
 TINY_PNG_BYTES = _make_png_bytes()
 
 
+@pytest.mark.parametrize("failure", ["status", "empty", "exception", "invalid_image"])
+def test_remote_logo_cache_retries_failures_and_only_caches_images(monkeypatch, failure):
+    pdf_generator._load_remote_logo_bytes.cache_clear()
+    good = Mock(status_code=200, content=TINY_PNG_BYTES)
+    if failure == "exception":
+        first = pdf_generator.requests.Timeout("fallo temporal")
+    else:
+        first = Mock(status_code=503 if failure == "status" else 200,
+                     content=b"invalid" if failure == "invalid_image" else b"")
+        if failure == "status":
+            first.raise_for_status.side_effect = pdf_generator.requests.HTTPError("503")
+    get = Mock(side_effect=[first, good])
+    monkeypatch.setattr(pdf_generator.requests, "get", get)
+    monkeypatch.setattr(storage_service.settings, "PUBLIC_ASSETS_BASE_URL", "https://assets.test")
+    try:
+        with pytest.raises(Exception):
+            pdf_generator._load_remote_logo_bytes("https://legacy.test/logo.png")
+        assert pdf_generator._load_remote_logo_bytes("https://legacy.test/logo.png") == TINY_PNG_BYTES
+        assert pdf_generator._load_remote_logo_bytes("https://legacy.test/logo.png") == TINY_PNG_BYTES
+        assert get.call_count == 2
+        get.assert_called_with("https://legacy.test/logo.png", timeout=5)
+    finally:
+        pdf_generator._load_remote_logo_bytes.cache_clear()
+
+
+@pytest.mark.parametrize("source", ["r2-public://inkora-assets/logos/test.png", "https://assets.test/logos/test.png"])
+def test_pdf_loads_own_assets_directly_from_r2(monkeypatch, source):
+    pdf_generator._load_remote_logo_bytes.cache_clear()
+    monkeypatch.setattr(storage_service.settings, "PUBLIC_ASSETS_BASE_URL", "https://assets.test")
+    monkeypatch.setattr(storage_service.settings, "R2_ASSETS_BUCKET", "inkora-assets")
+    client = Mock()
+    client.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(TINY_PNG_BYTES)}
+    monkeypatch.setattr(storage_service, "get_r2_client", lambda: client)
+    get = Mock(side_effect=AssertionError("Los assets propios no pasan por HTTP"))
+    monkeypatch.setattr(pdf_generator.requests, "get", get)
+    try:
+        assert pdf_generator._load_logo(SimpleNamespace(logo_filename=source))
+        qr = pdf_generator._build_uploaded_payment_qr_flowable([{"tipo": "payment_qr_image", "url": source}], 50, 100)
+        assert qr is not None
+        client.get_object.assert_called_once_with(Bucket="inkora-assets", Key="logos/test.png")
+        get.assert_not_called()
+    finally:
+        pdf_generator._load_remote_logo_bytes.cache_clear()
+
+
+def test_r2_logo_failure_is_not_cached(monkeypatch):
+    pdf_generator._load_remote_logo_bytes.cache_clear()
+    monkeypatch.setattr(storage_service.settings, "R2_ASSETS_BUCKET", "inkora-assets")
+    client = Mock()
+    client.get_object.side_effect = [OSError("temporal"), {"Body": BytesIO(TINY_PNG_BYTES)}]
+    monkeypatch.setattr(storage_service, "get_r2_client", lambda: client)
+    source = SimpleNamespace(logo_filename="r2-public://inkora-assets/logos/retry.png")
+    try:
+        assert pdf_generator._load_logo(source) == ""
+        assert pdf_generator._load_logo(source)
+        assert pdf_generator._load_logo(source)
+        assert client.get_object.call_count == 2
+    finally:
+        pdf_generator._load_remote_logo_bytes.cache_clear()
+
+
 def _count_pdf_pages(buffer: BytesIO) -> int:
     return len(re.findall(br"/Type /Page\b", buffer.getvalue()))
 
