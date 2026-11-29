@@ -104,9 +104,17 @@ def _download_r2_object(bucket: str, path: str) -> bytes:
         body.close()
 
 
+def _require_r2_documents_bucket(bucket: str) -> None:
+    # Una referencia r2-private:// solo puede apuntar al bucket privado configurado.
+    if bucket != settings.R2_DOCUMENTS_BUCKET:
+        raise ValueError("La referencia privada no apunta al bucket de documentos de R2 configurado.")
+
+
 def _resolve_bucket_and_path(value: str) -> tuple[str, str]:
     parsed = parse_private_storage_reference(value)
     if parsed:
+        if value.startswith(f"{R2_PRIVATE_STORAGE_SCHEME}://"):
+            _require_r2_documents_bucket(parsed[0])
         return parsed
     normalized = (value or "").strip().lstrip("/")
     if not normalized:
@@ -151,6 +159,7 @@ def download_private_storage_reference(value: str) -> bytes:
         raise ValueError("La referencia no apunta a storage privado.")
     bucket, path = parsed
     if value.startswith(f"{R2_PRIVATE_STORAGE_SCHEME}://"):
+        _require_r2_documents_bucket(bucket)
         return _download_r2_object(bucket, path)
     content = get_supabase_client().storage.from_(bucket).download(path)
     if isinstance(content, bytes):
