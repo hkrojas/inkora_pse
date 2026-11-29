@@ -45,7 +45,8 @@ def test_dry_run_apply_idempotencia_y_rollback(engine, tmp_path):
     applied = execute(engine, options('--apply'))
     with engine.connect() as c:
         import json
-        accounts = json.loads(c.execute(text('SELECT bank_accounts FROM tenants')).scalar_one())
+        raw = c.execute(text('SELECT bank_accounts FROM tenants')).scalar_one()
+        accounts = json.loads(raw) if isinstance(raw, str) else raw
         assert accounts[0] == {'tipo': 'bank', 'url': 'https://example.com'}
         assert accounts[1]['url'].startswith('r2-public://')
         assert accounts[1]['payment_qr_filename'].startswith('r2-private://')
@@ -96,3 +97,47 @@ def test_rollback_detecta_cambios_posteriores(engine):
     with engine.connect() as c:
         assert c.execute(text('SELECT sunat_pdf_url FROM cotizaciones')).scalar_one().startswith('r2-private://')
         assert c.execute(text('SELECT logo_filename FROM tenants')).scalar_one() == 'editado'
+
+
+def test_url_publica_decodifica_ruta_e_ignora_query():
+    o = options()
+    base = 'https://ref.supabase.co/storage/v1/object/public/inkora-public-assets/'
+    assert rewrite(base + 'logos/mi%20logo.png', o) == 'r2-public://inkora-assets/logos/mi logo.png'
+    assert rewrite(base + 'logos/a.png?download=a.png', o) == 'r2-public://inkora-assets/logos/a.png'
+    for value in ['https://example?x.supabase.co/storage/v1/object/public/inkora-public-assets/a.png',
+                  'https://example#x.supabase.co/storage/v1/object/public/inkora-public-assets/a.png',
+                  'http://ref.supabase.co/storage/v1/object/public/inkora-public-assets/a.png',
+                  'https://a.b.supabase.co/storage/v1/object/public/inkora-public-assets/a.png',
+                  base]:
+        assert rewrite(value, o) == value
+
+
+def test_normaliza_postgres_url():
+    from migrate_storage_refs_to_r2 import normalize_database_url
+    assert normalize_database_url('postgres://u:p@h:5432/db').drivername == 'postgresql'
+    assert normalize_database_url('postgresql://u:p@h:5432/db').drivername == 'postgresql'
+
+
+def test_reporte_no_expone_datos_bancarios_ni_tokens(engine):
+    with engine.begin() as c:
+        c.execute(text("UPDATE tenants SET bank_accounts = :a WHERE id = 1"),
+                  {'a': '[{"tipo":"bank","cuenta":"1919870450013","cci":"00219100987045001355"},{"tipo":"payment_qr_image","url":"' + PUBLIC + '"}]'})
+        c.execute(text("UPDATE cotizaciones SET sunat_xml_url = 'https://ref.supabase.co/storage/v1/object/sign/x/a.xml?token=SECRETO' WHERE id = 1"))
+    dumped = str(execute(engine, options()))
+    assert '1919870450013' not in dumped and '00219100987045001355' not in dumped
+    assert 'SECRETO' not in dumped
+
+
+def test_rollback_dry_run_reporta_conflictos(engine):
+    report = execute(engine, options('--apply'))
+    with engine.begin() as c:
+        c.execute(text("UPDATE tenants SET logo_filename = 'editado' WHERE id = 1"))
+    simulated = execute(engine, options('--rollback', report['run_id']))
+    assert simulated['conflictos'] == ['tenants, fila 1, columna logo_filename']
+
+
+def test_rutas_de_salida_invalidas_se_detectan_antes(tmp_path):
+    from migrate_storage_refs_to_r2 import check_output_paths
+    with pytest.raises(ValueError):
+        check_output_paths(options('--report-json', str(tmp_path / 'no-existe' / 'r.json')))
+    check_output_paths(options('--report-json', str(tmp_path / 'r.json')))
