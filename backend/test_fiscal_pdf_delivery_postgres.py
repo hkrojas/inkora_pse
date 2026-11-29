@@ -11,6 +11,15 @@ from routers import cotizaciones as router
 from services import pdf_storage_service as pdf
 from test_panel_retry_postgres import factory, clear_jobs, prepare, sign_xml  # noqa: F401
 from test_pdf_generator import _make_request
+from rate_limit import limiter
+
+
+@pytest.fixture(autouse=True)
+def isolated_rate_limiter():
+    # Las variantes por proveedor duplican las descargas; el limite por minuto no debe cruzar casos.
+    limiter.reset()
+    yield
+    limiter.reset()
 
 
 @pytest.mark.parametrize("stage", ["upload", "download", "public_url", "internal_url"])
