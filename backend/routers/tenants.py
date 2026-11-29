@@ -332,23 +332,22 @@ async def upload_logo(
         )
 
         unique_filename = f"logo_{uuid.uuid4()}.{ext}"
-        public_url = await run_in_threadpool(
+        asset_reference = await run_in_threadpool(
             storage_service.upload_to_storage,
             validated_file_content,
             "logos",
             unique_filename,
             file.content_type or "",
-            return_public_url=True,
+            visibility="public",
             allow_overwrite=False,
-            bucket_name=settings.SUPABASE_PUBLIC_ASSETS_BUCKET,
         )
 
         tenant = crud.get_tenant(db, current_user.tenant_id)
         if tenant:
-            tenant.logo_filename = public_url
+            tenant.logo_filename = asset_reference
             db.commit()
 
-        return {"url": public_url}
+        return {"url": storage_service.resolve_public_asset_url(asset_reference)}
     except HTTPException:
         raise
     except ValueError as exc:
@@ -378,21 +377,20 @@ async def upload_payment_qr(
         )
 
         unique_filename = f"payment_qr_{uuid.uuid4()}.{ext}"
-        public_url = await run_in_threadpool(
+        asset_reference = await run_in_threadpool(
             storage_service.upload_to_storage,
             validated_file_content,
             "payment_qrs",
             unique_filename,
             file.content_type or "",
-            return_public_url=True,
+            visibility="public",
             allow_overwrite=False,
-            bucket_name=settings.SUPABASE_PUBLIC_ASSETS_BUCKET,
         )
 
-        crud.update_tenant_payment_qr(db, current_user.tenant_id, public_url)
+        crud.update_tenant_payment_qr(db, current_user.tenant_id, asset_reference)
         crud.invalidate_tenant_quotation_pdfs(db, current_user.tenant_id)
 
-        return {"url": public_url}
+        return {"url": storage_service.resolve_public_asset_url(asset_reference)}
     except HTTPException:
         raise
     except ValueError as exc:

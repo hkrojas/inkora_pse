@@ -191,7 +191,11 @@ class SUNATService:
 
     @staticmethod
     def get_cert_from_storage(cert_url: str) -> bytes:
-        """Descarga el certificado desde Supabase Storage (URL pública o firmada)."""
+        """Descarga certificados privados R2/Supabase o URLs historicas."""
+        from services import storage_service
+
+        if storage_service.is_private_storage_reference(cert_url):
+            return storage_service.download_private_storage_reference(cert_url)
         try:
             response = requests.get(cert_url, timeout=15)
             response.raise_for_status()

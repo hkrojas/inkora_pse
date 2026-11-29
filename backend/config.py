@@ -1,5 +1,6 @@
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from urllib.parse import urlsplit
 
 
 _LOCAL_ENVIRONMENTS = {"local", "development", "dev", "test"}
@@ -86,6 +87,13 @@ class Settings(BaseSettings):
     )
 
     # Storage / assets
+    STORAGE_PROVIDER: str = "supabase"
+    R2_ACCOUNT_ID: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_DOCUMENTS_BUCKET: str = "inkora-documents"
+    R2_ASSETS_BUCKET: str = "inkora-assets"
+    PUBLIC_ASSETS_BASE_URL: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
@@ -115,6 +123,24 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_environment(cls, value: str) -> str:
         return value.strip().lower()
+
+    @field_validator("STORAGE_PROVIDER")
+    @classmethod
+    def normalize_storage_provider(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"supabase", "r2"}:
+            raise ValueError("STORAGE_PROVIDER debe ser 'supabase' o 'r2'.")
+        return normalized
+
+    @field_validator("PUBLIC_ASSETS_BASE_URL")
+    @classmethod
+    def validate_public_assets_base_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        if normalized:
+            parsed = urlsplit(normalized)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.query or parsed.fragment:
+                raise ValueError("PUBLIC_ASSETS_BASE_URL debe ser una URL HTTP(S) sin query ni fragmento.")
+        return normalized
 
     @field_validator("LOG_LEVEL")
     @classmethod
@@ -198,7 +224,16 @@ class Settings(BaseSettings):
                 "BACKEND_URL debe apuntar a una URL real en staging/producción."
             )
 
-        if self.is_non_local and not self.has_supabase_storage:
+        if self.is_non_local and self.STORAGE_PROVIDER == "r2" and not self.has_r2_storage:
+            raise ValueError(
+                "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_DOCUMENTS_BUCKET, "
+                "R2_ASSETS_BUCKET y PUBLIC_ASSETS_BASE_URL son obligatorias en staging/produccion con R2."
+            )
+
+        if self.STORAGE_PROVIDER == "r2" and self.R2_DOCUMENTS_BUCKET.strip() == self.R2_ASSETS_BUCKET.strip():
+            raise ValueError("R2_DOCUMENTS_BUCKET y R2_ASSETS_BUCKET deben ser buckets distintos.")
+
+        if self.is_non_local and self.STORAGE_PROVIDER == "supabase" and not self.has_supabase_storage:
             raise ValueError(
                 "SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY son obligatorias en staging/produccion."
             )
@@ -230,6 +265,17 @@ class Settings(BaseSettings):
         if self.is_non_local:
             return bool(self.SUPABASE_SERVICE_ROLE_KEY.strip())
         return bool(self.SUPABASE_SERVICE_ROLE_KEY.strip() or self.SUPABASE_KEY.strip())
+
+    @property
+    def has_r2_storage(self) -> bool:
+        return all(value.strip() for value in (
+            self.R2_ACCOUNT_ID, self.R2_ACCESS_KEY_ID, self.R2_SECRET_ACCESS_KEY,
+            self.R2_DOCUMENTS_BUCKET, self.R2_ASSETS_BUCKET, self.PUBLIC_ASSETS_BASE_URL,
+        ))
+
+    @property
+    def has_storage(self) -> bool:
+        return self.has_r2_storage if self.STORAGE_PROVIDER == "r2" else self.has_supabase_storage
 
     @property
     def is_fiscal_beta(self) -> bool:

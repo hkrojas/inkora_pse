@@ -41,9 +41,10 @@ def block_document(db, doc, status):
 
 @pytest.mark.parametrize("stage", ["upload", "download"])
 @pytest.mark.parametrize("status", ["rejected", "anulada"])
-def test_pdf_request_rechecks_state_after_external_io(db_session, sale, sign_xml, monkeypatch, stage, status):
+@pytest.mark.parametrize("storage_prefix", ["supabase-private://audit", "r2-private://inkora-documents"])
+def test_pdf_request_rechecks_state_after_external_io(db_session, sale, sign_xml, monkeypatch, stage, status, storage_prefix):
     _, user, doc = signed_document(db_session, sale, sign_xml)
-    reference = "supabase-private://audit/fiscal-" + pdf._pdf_source_fingerprint(doc)[:12] + ".pdf"
+    reference = storage_prefix + "/fiscal-" + pdf._pdf_source_fingerprint(doc)[:12] + ".pdf"
     def upload(*args):
         if stage == "upload":
             block_document(db_session, doc, status)
@@ -67,9 +68,10 @@ def test_pdf_request_rechecks_state_after_external_io(db_session, sale, sign_xml
         downloader.assert_not_called()
 
 
-def test_pdf_download_allows_acceptance_with_same_signed_xml(db_session, sale, sign_xml, monkeypatch):
+@pytest.mark.parametrize("storage_prefix", ["supabase-private://audit", "r2-private://inkora-documents"])
+def test_pdf_download_allows_acceptance_with_same_signed_xml(db_session, sale, sign_xml, monkeypatch, storage_prefix):
     _, user, doc = signed_document(db_session, sale, sign_xml)
-    reference = "supabase-private://audit/fiscal-" + pdf._pdf_source_fingerprint(doc)[:12] + ".pdf"
+    reference = storage_prefix + "/fiscal-" + pdf._pdf_source_fingerprint(doc)[:12] + ".pdf"
     doc.sunat_pdf_url = reference
     db_session.commit()
     def download(*args):
@@ -83,7 +85,8 @@ def test_pdf_download_allows_acceptance_with_same_signed_xml(db_session, sale, s
     assert response.status_code == 200 and response.body == b"%PDF unchanged"
 
 
-def test_real_pdf_generated_before_cdr_is_reused_after_reconciliation(db_session, sale, sign_xml, monkeypatch):
+@pytest.mark.parametrize("storage_prefix", ["supabase-private://audit", "r2-private://inkora-documents"])
+def test_real_pdf_generated_before_cdr_is_reused_after_reconciliation(db_session, sale, sign_xml, monkeypatch, storage_prefix):
     tenant, user, document, job = sale
     prepared = job.payload_snapshot["prepared_sale"]
     signed = sign_xml(prepared["unsigned_xml"])
@@ -97,7 +100,7 @@ def test_real_pdf_generated_before_cdr_is_reused_after_reconciliation(db_session
     assert not queue.process_emission_job(job.id, db_session=db_session)
     db_session.expire_all()
     assert document.estado == "pendiente" and not document.sunat_cdr_content
-    upload = Mock(side_effect=lambda content, folder, filename, *args: "supabase-private://audit/" + folder + "/" + filename)
+    upload = Mock(side_effect=lambda content, folder, filename, *args: storage_prefix + "/" + folder + "/" + filename)
     monkeypatch.setattr(pdf.storage_service, "upload_to_storage", upload)
     reference = asyncio.run(pdf.generate_and_upload_pdf(db_session, document))
     assert upload.call_args.args[0].startswith(b"%PDF")
@@ -116,9 +119,10 @@ def test_real_pdf_generated_before_cdr_is_reused_after_reconciliation(db_session
 
 @pytest.mark.parametrize("public", [True, False])
 @pytest.mark.parametrize("status", ["rejected", "anulada"])
-def test_pdf_url_rechecks_state_after_url_signing(db_session, sale, sign_xml, monkeypatch, public, status):
+@pytest.mark.parametrize("storage_prefix", ["supabase-private://audit", "r2-private://inkora-documents"])
+def test_pdf_url_rechecks_state_after_url_signing(db_session, sale, sign_xml, monkeypatch, public, status, storage_prefix):
     _, user, doc = signed_document(db_session, sale, sign_xml)
-    doc.sunat_pdf_url = "supabase-private://audit/fiscal-" + pdf._pdf_source_fingerprint(doc)[:12] + ".pdf"
+    doc.sunat_pdf_url = storage_prefix + "/fiscal-" + pdf._pdf_source_fingerprint(doc)[:12] + ".pdf"
     db_session.commit()
     def resolve_url(document):
         block_document(db_session, doc, status)

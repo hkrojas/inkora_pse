@@ -15,7 +15,8 @@ from test_pdf_generator import _make_request
 
 @pytest.mark.parametrize("stage", ["upload", "download", "public_url", "internal_url"])
 @pytest.mark.parametrize("status", ["rejected", "anulada"])
-def test_committed_status_change_during_io_blocks_pdf(factory, sign_xml, monkeypatch, stage, status):
+@pytest.mark.parametrize("storage_prefix", ["supabase-private://audit", "r2-private://inkora-documents"])
+def test_committed_status_change_during_io_blocks_pdf(factory, sign_xml, monkeypatch, stage, status, storage_prefix):
     data = prepare(factory, sign_xml, monkeypatch, jobs=1)
     def change_in_independent_transaction():
         with factory() as other:
@@ -32,7 +33,7 @@ def test_committed_status_change_during_io_blocks_pdf(factory, sign_xml, monkeyp
     with factory() as db:
         document = db.get(models.Cotizacion, data["document_id"])
         user = db.get(models.User, data["user_id"])
-        reference = "supabase-private://audit/fiscal-" + pdf._pdf_source_fingerprint(document)[:12] + ".pdf"
+        reference = storage_prefix + "/fiscal-" + pdf._pdf_source_fingerprint(document)[:12] + ".pdf"
         if stage != "upload":
             document.sunat_pdf_url = reference
             db.commit()
