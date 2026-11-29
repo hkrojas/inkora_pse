@@ -52,6 +52,8 @@ def test_packager_excludes_secrets_auxiliary_versions_and_fixtures():
     assert 'backend/requirements.in' in files
     assert 'backend/Dockerfile' in files
     assert 'backend/.dockerignore' in files
+    assert 'backend/services/tenant_image_service.py' in files
+    assert 'scripts/measure_pdf_memory.py' not in files
 
 
 def test_packager_rejects_missing_local_backend_import(tmp_path):

@@ -7,6 +7,15 @@ from config import settings
 from conftest import make_cliente, make_cotizacion, make_tenant, make_user
 from routers import tenants as tenants_router
 from services import storage_service
+from io import BytesIO
+from PIL import Image
+
+
+def _png_bytes(size=(1200, 600)):
+    with BytesIO() as buf:
+        with Image.new("RGBA", size, (20, 100, 180, 128)) as image:
+            image.save(buf, format="PNG")
+        return buf.getvalue()
 
 
 def _client_for_user(db_session, user):
@@ -57,7 +66,7 @@ def test_upload_payment_qr_updates_tenant_payment_qr_without_500(db_session, mon
 
     response = client.post(
         "/users/upload-payment-qr",
-        files={"file": ("qr-cobro.png", b"\x89PNG\r\n\x1a\nqr", "image/png")},
+        files={"file": ("qr-cobro.png", _png_bytes((720, 720)), "image/png")},
     )
 
     assert response.status_code == 200
@@ -66,6 +75,9 @@ def test_upload_payment_qr_updates_tenant_payment_qr_without_500(db_session, mon
     assert captured["content_type"] == "image/png"
     assert captured["visibility"] == "public"
     assert captured["allow_overwrite"] is False
+    with Image.open(BytesIO(captured["file_bytes"])) as image:
+        assert image.size == (400, 400)
+        assert image.mode == "RGBA"
 
     body = response.json()
     db_session.refresh(tenant)
@@ -97,7 +109,7 @@ def test_upload_payment_qr_invalidates_cached_quotation_pdfs(db_session, monkeyp
 
     response = client.post(
         "/users/upload-payment-qr",
-        files={"file": ("qr-cobro.png", b"\x89PNG\r\n\x1a\nqr", "image/png")},
+        files={"file": ("qr-cobro.png", _png_bytes(), "image/png")},
     )
 
     assert response.status_code == 200
@@ -136,12 +148,15 @@ def test_upload_logo_updates_tenant_logo_without_500(db_session, monkeypatch):
 
     response = client.post(
         "/users/upload-logo",
-        files={"file": ("logo.png", b"\x89PNG\r\n\x1a\nlogo", "image/png")},
+        files={"file": ("logo.png", _png_bytes((3024, 1512)), "image/png")},
     )
 
     assert response.status_code == 200
     assert captured["folder_name"] == "logos"
     assert captured["filename"].startswith("logo_")
+    with Image.open(BytesIO(captured["file_bytes"])) as image:
+        assert image.size == (600, 300)
+        assert image.mode == "RGBA"
     assert captured["content_type"] == "image/png"
     assert captured["visibility"] == "public"
     assert captured["allow_overwrite"] is False
@@ -167,7 +182,7 @@ def test_r2_upload_persists_reference_and_api_returns_resolved_url(db_session, m
             uploads.append(kwargs)
 
     monkeypatch.setattr(storage_service, "get_r2_client", lambda: FakeR2())
-    response = client.post(f"/users/upload-{asset}", files={"file": ("asset.png", b"\x89PNG\r\n\x1a\nasset", "image/png")})
+    response = client.post(f"/users/upload-{asset}", files={"file": ("asset.png", _png_bytes(), "image/png")})
     assert response.status_code == 200
     uploaded = uploads[0]
     path = uploaded["Key"]
@@ -188,3 +203,39 @@ def test_r2_upload_persists_reference_and_api_returns_resolved_url(db_session, m
         assert read.json()["bank_accounts"][-1]["url"] == public_url
         # La serializacion no sustituye las referencias en el modelo ORM.
         assert tenant.bank_accounts[-1]["url"].startswith("r2-public://")
+
+
+@pytest.mark.parametrize("asset", ["logo", "payment-qr"])
+@pytest.mark.parametrize("invalid_kind", ["invalid", "giant"])
+def test_upload_rejects_invalid_images_before_storage(db_session, monkeypatch, asset, invalid_kind):
+    from test_tenant_image_service import giant_png
+    from unittest.mock import Mock
+    tenant = make_tenant(db_session, "BAD1")
+    admin = make_user(db_session, tenant, email="bad-image@test.com", rol="admin")
+    client = _client_for_user(db_session, admin)
+    upload = Mock()
+    monkeypatch.setattr(storage_service, "upload_to_storage", upload)
+    content = b"\x89PNG\r\n\x1a\ninvalid" if invalid_kind == "invalid" else giant_png()
+    response = client.post(f"/users/upload-{asset}", files={"file": ("asset.png", content, "image/png")})
+    assert response.status_code == 400
+    upload.assert_not_called()
+
+
+@pytest.mark.parametrize("asset,limit", [("logo", 600), ("payment-qr", 400)])
+def test_jpeg_upload_stored_as_png_with_matching_mime(db_session, monkeypatch, asset, limit):
+    from unittest.mock import Mock
+    tenant = make_tenant(db_session, "JPEG")
+    admin = make_user(db_session, tenant, email="jpeg@test.com", rol="admin")
+    client = _client_for_user(db_session, admin)
+    upload = Mock(return_value="https://cdn.test/new.png")
+    monkeypatch.setattr(storage_service, "upload_to_storage", upload)
+    with BytesIO() as buf:
+        with Image.new("RGB", (1200, 600), "blue") as image:
+            image.save(buf, "JPEG")
+        response = client.post(f"/users/upload-{asset}", files={"file": ("asset.jpg", buf.getvalue(), "image/jpeg")})
+    assert response.status_code == 200
+    content, folder, filename, mime = upload.call_args.args
+    assert filename.endswith(".png") and mime == "image/png"
+    with Image.open(BytesIO(content)) as image:
+        assert image.format == "PNG" and image.mode == "RGB"
+        assert image.size == (limit, limit // 2)

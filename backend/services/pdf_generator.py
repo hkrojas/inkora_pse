@@ -11,7 +11,7 @@ import models
 import fiscal_time
 import qrcode
 import requests
-from PIL import Image as PillowImage
+from services.tenant_image_service import LOGO_MAX_SIZE, PAYMENT_QR_MAX_SIZE, normalize_tenant_image
 from dateutil.relativedelta import relativedelta
 from num2words import num2words
 from reportlab.lib import colors
@@ -410,8 +410,8 @@ def _build_qr_flowable(document_data, qr_content: str, ancho_total: float):
     return qr_table
 
 
-@lru_cache(maxsize=128)
-def _load_remote_logo_bytes(url: str) -> bytes:
+@lru_cache(maxsize=8)
+def _load_remote_logo_bytes(url: str, max_size: int = LOGO_MAX_SIZE) -> bytes:
     # lru_cache no guarda excepciones: un fallo temporal se reintenta en el proximo PDF.
     if storage_service.r2_public_asset_path(url) is not None:
         content = storage_service.download_r2_public_asset(url)
@@ -421,9 +421,15 @@ def _load_remote_logo_bytes(url: str) -> bytes:
         content = response.content if response.status_code == 200 else None
     if not isinstance(content, bytes) or not content:
         raise ValueError("No se pudo descargar la imagen configurada para el PDF.")
-    with PillowImage.open(io.BytesIO(content)) as image:
-        image.verify()
-    return content
+    return normalize_tenant_image(content, max_size)
+
+
+def _fit_image(content: bytes, width: float, height: float):
+    image = Image(io.BytesIO(content))
+    scale = min(width / image.imageWidth, height / image.imageHeight)
+    image.drawWidth = image.imageWidth * scale
+    image.drawHeight = image.imageHeight * scale
+    return image
 
 
 def _load_logo(tenant):
@@ -434,9 +440,11 @@ def _load_logo(tenant):
         if tenant.logo_filename.startswith(("http", "r2-public://")):
             content = _load_remote_logo_bytes(tenant.logo_filename)
             if content:
-                return Image(io.BytesIO(content), width=151, height=76)
+                return _fit_image(content, 151, 76)
         elif os.path.exists(f"logos/{tenant.logo_filename}"):
-            return Image(f"logos/{tenant.logo_filename}", width=151, height=76)
+            with open(f"logos/{tenant.logo_filename}", "rb") as image_file:
+                content = normalize_tenant_image(image_file.read())
+            return _fit_image(content, 151, 76)
     except Exception as err:
         print(f"Error cargando logo en PDF: {err}")
 
@@ -1202,15 +1210,15 @@ def _build_uploaded_payment_qr_flowable(payment_methods, target_size: float, col
     try:
         content = None
         if qr_url.startswith(("http", "r2-public://")):
-            content = _load_remote_logo_bytes(qr_url)
+            content = _load_remote_logo_bytes(qr_url, PAYMENT_QR_MAX_SIZE)
         elif os.path.exists(qr_url):
             with open(qr_url, "rb") as image_file:
-                content = image_file.read()
+                content = normalize_tenant_image(image_file.read(), PAYMENT_QR_MAX_SIZE)
 
         if not content:
             return None
 
-        qr_image_obj = Image(io.BytesIO(content), width=target_size, height=target_size)
+        qr_image_obj = _fit_image(content, target_size, target_size)
         qr_table = Table([[qr_image_obj]], colWidths=[col_width])
         qr_table.setStyle(
             TableStyle(

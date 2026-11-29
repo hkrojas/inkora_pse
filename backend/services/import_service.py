@@ -31,13 +31,6 @@ from fiscal_catalogs import (
     normalize_tax_affectation_code,
 )
 
-try:
-    import openpyxl
-    _HAS_OPENPYXL = True
-except ImportError:
-    _HAS_OPENPYXL = False
-
-
 # ---------------------------------------------------------------------------
 # Tipos de retorno
 # ---------------------------------------------------------------------------
@@ -94,11 +87,16 @@ def _rows_from_csv(raw_bytes: bytes) -> list[dict]:
 
 
 def _rows_from_excel(raw_bytes: bytes) -> list[dict]:
-    if not _HAS_OPENPYXL:
-        raise RuntimeError("openpyxl no está instalado. Instálelo con: pip install openpyxl")
+    try:
+        import openpyxl
+    except ImportError as exc:
+        raise RuntimeError("openpyxl no está instalado. Instálelo con: pip install openpyxl") from exc
     wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
-    ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
+    try:
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
     if not rows:
         return []
     headers = [_str(h).lower() if h is not None else "" for h in rows[0]]
