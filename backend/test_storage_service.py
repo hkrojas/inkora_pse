@@ -422,7 +422,9 @@ def _r2_settings(**overrides):
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
 def test_settings_r2_allows_optional_supabase(environment):
-    config = _r2_settings(ENVIRONMENT=environment)
+    # FISCAL_ENV explicito: no depender de variables del entorno que corre las pruebas.
+    fiscal_env = "production" if environment == "production" else "beta"
+    config = _r2_settings(ENVIRONMENT=environment, FISCAL_ENV=fiscal_env)
     assert config.has_storage and config.has_r2_storage and not config.has_supabase_storage
     assert config.PUBLIC_ASSETS_BASE_URL == "https://assets.test"
 
