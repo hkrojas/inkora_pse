@@ -3,13 +3,25 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from fiscal_catalogs import (
     PRODUCT_INTERNAL_CODE_MAX_LENGTH,
     normalize_internal_product_code,
     normalize_sunat_unit_code,
 )
+
+
+def _resolve_fiscal_file_url(value: Optional[str]) -> Optional[str]:
+    """Las referencias privadas de storage nunca salen crudas al cliente."""
+    if not value:
+        return value
+    from services import storage_service
+
+    try:
+        return storage_service.resolve_storage_download_url(value)
+    except Exception:
+        return None
 
 
 class GuiaRemisionItemCreate(BaseModel):
@@ -327,6 +339,10 @@ class GuiaRemisionResponse(BaseModel):
     items: List[GuiaRemisionItemResponse] = []
     model_config = ConfigDict(from_attributes=True)
 
+    @field_serializer("sunat_xml_url", "sunat_pdf_url", "sunat_cdr_url")
+    def serialize_fiscal_file_urls(self, value: Optional[str]) -> Optional[str]:
+        return _resolve_fiscal_file_url(value)
+
 
 class GuiaRemisionListResponse(BaseModel):
     id: int
@@ -385,6 +401,10 @@ class GuiaRemisionListResponse(BaseModel):
     sunat_error: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("sunat_xml_url", "sunat_pdf_url", "sunat_cdr_url")
+    def serialize_fiscal_file_urls(self, value: Optional[str]) -> Optional[str]:
+        return _resolve_fiscal_file_url(value)
 
 
 class GuideActionAvailability(BaseModel):

@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
 from config import settings
-from supabase_client import get_supabase_client
+from services import storage_service
 import models
 
 ALLOWED_TYPES = {"JPEG", "PNG", "WEBP"}
@@ -48,18 +48,23 @@ def _webp_variants(image: Image.Image) -> dict[int, bytes]:
 def upload_catalog_asset(db: Session, site: models.CatalogSite, image: Image.Image, original: bytes, alt_text: str | None):
     asset_public_id = str(uuid4())
     variants = _webp_variants(image)
-    client = get_supabase_client(); bucket = settings.CATALOG_PUBLIC_STORAGE_BUCKET
+    provider = settings.STORAGE_PROVIDER
+    bucket = settings.R2_ASSETS_BUCKET if provider == "r2" else settings.SUPABASE_PUBLIC_ASSETS_BUCKET
     metadata: dict[str, dict] = {}
     try:
         for width, content in variants.items():
             path = f"catalogs/{site.public_id}/{asset_public_id}/{width}.webp"
-            client.storage.from_(bucket).upload(path, content, {"content-type": "image/webp", "x-upsert": "false", "cache-control": "public, max-age=31536000, immutable"})
+            storage_service.upload_to_storage(
+                content, f"catalogs/{site.public_id}/{asset_public_id}", f"{width}.webp", "image/webp",
+                visibility="public", allow_overwrite=False,
+                cache_control="public, max-age=31536000, immutable",
+            )
             metadata[str(width)] = {"object_key": path, "width": min(width, image.width), "height": round(image.height * min(width, image.width) / image.width)}
     except Exception as exc:
         raise HTTPException(status_code=502, detail="No se pudo guardar la imagen del catálogo.") from exc
     largest = metadata["1600"]
     asset = models.CatalogAsset(
-        public_id=asset_public_id, tenant_id=site.tenant_id, catalog_id=site.id, storage_provider="supabase", bucket=bucket,
+        public_id=asset_public_id, tenant_id=site.tenant_id, catalog_id=site.id, storage_provider=provider, bucket=bucket,
         object_key=largest["object_key"], content_type="image/webp", size_bytes=len(variants[1600]), width=image.width, height=image.height,
         checksum=sha256(original).hexdigest(), alt_text=alt_text, variants=metadata,
     )

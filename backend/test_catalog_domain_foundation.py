@@ -102,3 +102,40 @@ def test_catalog_schema_normalizes_slug_and_rejects_invalid_sync_combinations():
             price_min=Decimal("80"),
             price_max=Decimal("50"),
         )
+
+
+@pytest.mark.parametrize("provider", ["r2", "supabase"])
+def test_catalog_upload_uses_storage_service_and_provider_metadata(db_session, monkeypatch, provider):
+    from PIL import Image
+    from config import settings
+    from services import catalog_media_service as media, catalog_public_service as public
+
+    tenant = make_tenant(db_session, "R2CAT")
+    site = _catalog(db_session, tenant, "r2")
+    version = site.content_version
+    uploads = []
+
+    def upload(content, folder, filename, content_type, **options):
+        uploads.append((content, folder, filename, content_type, options))
+
+    monkeypatch.setattr(settings, "STORAGE_PROVIDER", provider)
+    monkeypatch.setattr(settings, "R2_ASSETS_BUCKET", "inkora-assets")
+    monkeypatch.setattr(settings, "SUPABASE_PUBLIC_ASSETS_BUCKET", "inkora-public-assets")
+    monkeypatch.setattr(settings, "PUBLIC_ASSETS_BASE_URL", "https://assets.test")
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://ref.supabase.co")
+    monkeypatch.setattr(media.storage_service, "upload_to_storage", upload)
+    asset = media.upload_catalog_asset(db_session, site, Image.new("RGB", (800, 400)), b"original", "Imagen")
+    assert asset.storage_provider == provider
+    assert asset.bucket == ("inkora-assets" if provider == "r2" else "inkora-public-assets")
+    assert site.content_version == version + 1
+    assert len(uploads) == 3
+    for content, folder, filename, content_type, options in uploads:
+        assert content[:4] == b"RIFF" and content_type == "image/webp"
+        assert folder == f"catalogs/{site.public_id}/{asset.public_id}"
+        assert filename in {"480.webp", "960.webp", "1600.webp"}
+        assert options == {"visibility": "public", "allow_overwrite": False, "cache_control": "public, max-age=31536000, immutable"}
+    # La lectura respeta el proveedor de cada fila, aunque cambie el activo.
+    monkeypatch.setattr(settings, "STORAGE_PROVIDER", "supabase" if provider == "r2" else "r2")
+    view = public.asset_view(asset)
+    base = "https://assets.test" if provider == "r2" else "https://ref.supabase.co/storage/v1/object/public/inkora-public-assets"
+    assert view["variants"]["480"] == f"{base}/catalogs/{site.public_id}/{asset.public_id}/480.webp"

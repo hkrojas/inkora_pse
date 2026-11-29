@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from schemas._base import StrictInputModel
 from services.bank_account_validation import validate_and_normalize_bank_accounts
 from services.phone_validation import normalize_and_validate_optional_peru_mobile
+from services.storage_service import resolve_public_asset_url
 
 
 FISCAL_SERIE_RE = re.compile(r"^[A-Z0-9]{4}$")
@@ -208,6 +209,27 @@ class TenantResponse(TenantSummaryResponse):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("logo_filename", "payment_qr_filename")
+    @classmethod
+    def resolve_asset_url(cls, value: Optional[str]) -> Optional[str]:
+        return resolve_public_asset_url(value)
+
+    @field_validator("bank_accounts")
+    @classmethod
+    def resolve_payment_qr_urls(cls, value):
+        if not isinstance(value, list):
+            return value
+        # Copias: serializar una respuesta nunca cambia el JSON persistido.
+        resolved = []
+        for method in value:
+            if isinstance(method, dict) and method.get("tipo") == "payment_qr_image":
+                method = dict(method)
+                for key in ("url", "payment_qr_filename"):
+                    if key in method:
+                        method[key] = resolve_public_asset_url(method[key])
+            resolved.append(method)
+        return resolved
 
     @computed_field(return_type=bool)
     @property

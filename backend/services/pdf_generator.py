@@ -11,6 +11,7 @@ import models
 import fiscal_time
 import qrcode
 import requests
+from PIL import Image as PillowImage
 from dateutil.relativedelta import relativedelta
 from num2words import num2words
 from reportlab.lib import colors
@@ -21,7 +22,7 @@ from reportlab.lib.units import cm, inch
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Flowable, Image, KeepInFrame, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from services import fiscal_qr_service, fiscal_xml_service
+from services import fiscal_qr_service, fiscal_xml_service, storage_service
 from services.bank_account_validation import build_payment_method_id
 from services.calculations import TOTAL_PRECISION, calculate_cotizacion_totals_v3, to_decimal
 from services.client_snapshot_service import resolve_document_cliente_snapshot
@@ -410,11 +411,19 @@ def _build_qr_flowable(document_data, qr_content: str, ancho_total: float):
 
 
 @lru_cache(maxsize=128)
-def _load_remote_logo_bytes(url: str) -> bytes | None:
-    response = requests.get(url, timeout=2)
-    if response.status_code != 200:
-        return None
-    return response.content
+def _load_remote_logo_bytes(url: str) -> bytes:
+    # lru_cache no guarda excepciones: un fallo temporal se reintenta en el proximo PDF.
+    if storage_service.r2_public_asset_path(url) is not None:
+        content = storage_service.download_r2_public_asset(url)
+    else:
+        response = requests.get(url, timeout=5)
+        response.raise_for_status()
+        content = response.content if response.status_code == 200 else None
+    if not isinstance(content, bytes) or not content:
+        raise ValueError("No se pudo descargar la imagen configurada para el PDF.")
+    with PillowImage.open(io.BytesIO(content)) as image:
+        image.verify()
+    return content
 
 
 def _load_logo(tenant):
@@ -422,7 +431,7 @@ def _load_logo(tenant):
         return ""
 
     try:
-        if tenant.logo_filename.startswith("http"):
+        if tenant.logo_filename.startswith(("http", "r2-public://")):
             content = _load_remote_logo_bytes(tenant.logo_filename)
             if content:
                 return Image(io.BytesIO(content), width=151, height=76)
@@ -1192,7 +1201,7 @@ def _build_uploaded_payment_qr_flowable(payment_methods, target_size: float, col
 
     try:
         content = None
-        if qr_url.startswith("http"):
+        if qr_url.startswith(("http", "r2-public://")):
             content = _load_remote_logo_bytes(qr_url)
         elif os.path.exists(qr_url):
             with open(qr_url, "rb") as image_file:

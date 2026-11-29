@@ -43,7 +43,7 @@ BACKEND_ROOT_FILES = {
     'migrate_phase9_beta.py', 'migrate_productos_moneda.py',
     'migrate_resumenes_diarios.py', 'migrate_retenciones_fiscales.py',
     'migrate_reversiones_fiscales.py', 'migrate_saas_phase5.py',
-    'rate_limit.py', 'run_emission_worker.py', 'run_launch_migrations.py',
+    'r2_client.py', 'rate_limit.py', 'run_emission_worker.py', 'run_launch_migrations.py',
     'security.py', 'supabase_client.py', 'tenant_access.py',
 }
 FEATURES = {

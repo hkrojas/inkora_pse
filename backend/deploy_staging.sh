@@ -141,7 +141,8 @@ python -c "
 from config import settings
 print(f'  ENVIRONMENT : {settings.ENVIRONMENT}')
 print(f'  BACKEND_URL : {settings.BACKEND_URL}')
-print(f'  HAS_SUPABASE: {settings.has_supabase_storage}')
+print(f'  STORAGE_PROVIDER: {settings.STORAGE_PROVIDER}')
+print(f'  HAS_STORAGE: {settings.has_storage}')
 print(f'  INIT_DB_ON_STARTUP: {settings.INIT_DB_ON_STARTUP}')
 print(f'  EMISSION_MODE_DEFAULT: {settings.EMISSION_MODE_DEFAULT}')
 "
