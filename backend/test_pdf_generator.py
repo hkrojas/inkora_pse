@@ -837,7 +837,8 @@ def test_pdf_loads_own_assets_directly_from_r2(monkeypatch, source):
         assert pdf_generator._load_logo(SimpleNamespace(logo_filename=source))
         qr = pdf_generator._build_uploaded_payment_qr_flowable([{"tipo": "payment_qr_image", "url": source}], 50, 100)
         assert qr is not None
-        client.get_object.assert_called_once_with(Bucket="inkora-assets", Key="logos/test.png")
+        assert client.get_object.call_count == 2  # Caché por URL y límite de destino.
+        client.get_object.assert_called_with(Bucket="inkora-assets", Key="logos/test.png")
         get.assert_not_called()
     finally:
         pdf_generator._load_remote_logo_bytes.cache_clear()
@@ -1051,7 +1052,7 @@ def test_generar_pdf_cotizacion_usa_qr_subido_en_lugar_de_generar_qr():
 
     assert isinstance(buffer, BytesIO)
     assert len(buffer.getvalue()) > 0
-    load_image.assert_called_with("https://cdn.test/qr-cobro.png")
+    load_image.assert_called_with("https://cdn.test/qr-cobro.png", 400)
     qr_make.assert_not_called()
 
 

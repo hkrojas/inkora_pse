@@ -24,6 +24,7 @@ from rate_limit import limiter
 from security import validate_password_strength
 from services.beta_feature_flags import normalize_fiscal_feature_flags
 from services import storage_service
+from services.tenant_image_service import LOGO_MAX_SIZE, PAYMENT_QR_MAX_SIZE, normalize_tenant_image
 
 router = APIRouter(tags=["tenants"])
 
@@ -331,13 +332,16 @@ async def upload_logo(
             max_size_bytes=settings.MAX_LOGO_UPLOAD_BYTES,
         )
 
-        unique_filename = f"logo_{uuid.uuid4()}.{ext}"
+        validated_file_content = await run_in_threadpool(
+            normalize_tenant_image, validated_file_content, LOGO_MAX_SIZE,
+        )
+        unique_filename = f"logo_{uuid.uuid4()}.png"
         asset_reference = await run_in_threadpool(
             storage_service.upload_to_storage,
             validated_file_content,
             "logos",
             unique_filename,
-            file.content_type or "",
+            "image/png",
             visibility="public",
             allow_overwrite=False,
         )
@@ -346,6 +350,9 @@ async def upload_logo(
         if tenant:
             tenant.logo_filename = asset_reference
             db.commit()
+            # Igual que con el QR de cobro: las cotizaciones con PDF guardado
+            # se regeneran con el logo nuevo. Los comprobantes no se tocan.
+            crud.invalidate_tenant_quotation_pdfs(db, current_user.tenant_id)
 
         return {"url": storage_service.resolve_public_asset_url(asset_reference)}
     except HTTPException:
@@ -376,13 +383,16 @@ async def upload_payment_qr(
             max_size_bytes=settings.MAX_LOGO_UPLOAD_BYTES,
         )
 
-        unique_filename = f"payment_qr_{uuid.uuid4()}.{ext}"
+        validated_file_content = await run_in_threadpool(
+            normalize_tenant_image, validated_file_content, PAYMENT_QR_MAX_SIZE,
+        )
+        unique_filename = f"payment_qr_{uuid.uuid4()}.png"
         asset_reference = await run_in_threadpool(
             storage_service.upload_to_storage,
             validated_file_content,
             "payment_qrs",
             unique_filename,
-            file.content_type or "",
+            "image/png",
             visibility="public",
             allow_overwrite=False,
         )
