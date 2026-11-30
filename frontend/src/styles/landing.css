@@ -126,6 +126,9 @@ body:has(.landing-page) { margin: 0; background: var(--landing-paper, #f7f9f4); 
 .landing-hero-route article span { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--landing-line); padding-top: 11px; color: var(--landing-green); font-size: 10px; font-weight: 750; }
 
 .landing-reveal { content-visibility: auto; contain-intrinsic-size: auto 850px; }
+/* content-visibility: auto aplica contención de pintura y recortaría el calendario y el menú
+   de la consulta cuando sobresalen de la sección (p. ej. meses con seis semanas). */
+.landing-lookup.landing-reveal { content-visibility: visible; }
 .landing-section-heading { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .6fr); align-items: end; gap: 60px; margin-bottom: 58px; }
 .landing-section-heading h2 { max-width: 770px; margin-top: 10px !important; font-size: clamp(43px, 5vw, 68px); font-weight: 810; letter-spacing: -.035em; line-height: 1.02; }
 .landing-section-heading > p { max-width: 460px; color: var(--landing-muted); font-size: 17px; }

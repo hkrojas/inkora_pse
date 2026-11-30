@@ -114,6 +114,9 @@ test('la consulta valida, envía los cinco datos y representa el resultado real'
     await lookup.getByRole('option', { name: /Factura electrónica/ }).click();
     await lookup.getByLabel('Serie').fill('F001');
     await lookup.getByLabel('Correlativo').fill('184');
+    // Fecha fija en un mes de seis semanas: el día 30 queda en la última fila del calendario,
+    // que antes quedaba recortada por la contención de pintura de la sección.
+    await page.clock.setFixedTime(new Date(2026, 10, 30, 12));
     await lookup.getByLabel('Fecha de emisión').click();
     const calendar = page.getByRole('dialog', { name: 'Seleccionar fecha' });
     const todayButton = calendar.locator('.landing-calendar__grid button.is-today');
