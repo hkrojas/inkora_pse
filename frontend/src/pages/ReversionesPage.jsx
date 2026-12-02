@@ -12,6 +12,7 @@ import {
   XOctagon,
 } from 'lucide-react';
 import { api } from '../lib/utils/api';
+import { limaToday } from '../lib/utils/dashboardPeriods.js';
 import { useToast } from '../components/ui/Toast';
 import CustomSelect from '../components/ui/CustomSelect';
 import DatePicker from '../components/ui/DatePicker';
@@ -50,18 +51,7 @@ const TAB_DEFS = [
 ];
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function addDays(dateString, days) {
-  const [year, month, day] = String(dateString || today()).split('-').map(Number);
-  const value = new Date(year, month - 1, day);
-  value.setDate(value.getDate() + days);
-  return [
-    value.getFullYear(),
-    String(value.getMonth() + 1).padStart(2, '0'),
-    String(value.getDate()).padStart(2, '0'),
-  ].join('-');
+  return limaToday();
 }
 
 function buildCorrelativo() {
@@ -129,7 +119,7 @@ export default function ReversionesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     fecGeneracion: today(),
-    fecComunicacion: addDays(today(), 1),
+    fecComunicacion: today(),
     correlativo: buildCorrelativo(),
     detalles: [{ ...EMPTY_DETALLE }],
   });
@@ -221,7 +211,7 @@ export default function ReversionesPage() {
     const fecha = today();
     setForm({
       fecGeneracion: fecha,
-      fecComunicacion: addDays(fecha, 1),
+      fecComunicacion: fecha,
       correlativo: buildCorrelativo(),
       detalles: [{ ...EMPTY_DETALLE }],
     });
@@ -561,11 +551,11 @@ export default function ReversionesPage() {
             </p>
             <div className="responsive-form-grid-1-1-2">
               <div>
-                <label className="label">Fecha generacion <span style={{ color: 'var(--color-error)' }}>*</span></label>
+                <label className="label">Fecha de los comprobantes <span style={{ color: 'var(--color-error)' }}>*</span></label>
                 <input className="input" type="date" value={form.fecGeneracion} onChange={setInput('fecGeneracion')} required />
               </div>
               <div>
-                <label className="label">Fecha comunicacion <span style={{ color: 'var(--color-error)' }}>*</span></label>
+                <label className="label">Fecha de la comunicación <span style={{ color: 'var(--color-error)' }}>*</span></label>
                 <input className="input" type="date" value={form.fecComunicacion} onChange={setInput('fecComunicacion')} required />
               </div>
               <div>

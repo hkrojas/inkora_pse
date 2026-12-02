@@ -297,13 +297,13 @@ def test_complete_batch_identifier_is_preserved_for_historical_reconciliation(ti
 
 
 @pytest.mark.parametrize("kind,serie", [("20", "R001"), ("40", "P001")])
-def test_reversion_keeps_its_existing_date_mapping(kind, serie):
+def test_reversion_uses_document_day_as_reference_and_communication_as_issue(kind, serie):
     payload = {"tipoDoc": "RR", "correlativo": "1", "fecGeneracion": "2026-05-01",
         "fecComunicacion": "2026-05-03", "company": {"ruc": "20123456789"},
         "details": [{"tipoDoc": kind, "serie": serie, "correlativo": "1"}]}
     root = ET.fromstring(build_voided_document_xml(payload))
-    assert root.find("./cbc:IssueDate", NS).text == "2026-05-01"
-    assert root.find("./cbc:ReferenceDate", NS).text == "2026-05-03"
+    assert root.find("./cbc:ReferenceDate", NS).text == "2026-05-01"
+    assert root.find("./cbc:IssueDate", NS).text == "2026-05-03"
     assert root.find("./cbc:ID", NS).text == "RR-20260503-00001"
     assert build_smartpse_filename(payload) == "20123456789-RR-20260503-00001"
 

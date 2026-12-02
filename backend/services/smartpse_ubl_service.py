@@ -489,14 +489,10 @@ def build_voided_document_xml(payload: dict) -> str:
     tipo_doc = str(payload.get("tipoDoc") or "RA").upper()
     batch_correlativo = normalize_batch_correlativo(payload, tipo_doc)
     _add(root, "cbc", "ID", f"{tipo_doc}-{batch_correlativo}")
-    if tipo_doc == "RA":
-        # API RA: generation of the original document, then communication of its cancellation.
-        ref_date, _ = _date_time(payload.get("fecGeneracion"))
-        gen_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
-    else:
-        # RR has its own existing retention/perception contract; do not apply RA's mapping.
-        gen_date, _ = _date_time(payload.get("fecGeneracion"))
-        ref_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
+    # RA and RR share SUNAT's contract: ReferenceDate is the issue day of the
+    # documents and IssueDate is the communication day, which also names the batch.
+    ref_date, _ = _date_time(payload.get("fecGeneracion"))
+    gen_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
     _add(root, "cbc", "ReferenceDate", ref_date)
     _add(root, "cbc", "IssueDate", gen_date)
     company = _company(payload)
