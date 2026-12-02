@@ -595,7 +595,7 @@ export default function ResumenDiarioPage() {
                 <label className="label">Correlativo <span style={{ color: 'var(--color-error)' }}>*</span></label>
                 <input className="input" value={form.correlativo} onChange={setInput('correlativo')} placeholder="00001" required />
                 <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4 }}>
-                  Ingresa solo el correlativo numérico. El número RC incluye la fecha del resumen.
+                  Ingresa solo el correlativo numérico. El número RC incluye la fecha de generación.
                 </p>
               </div>
             </div>
@@ -657,7 +657,7 @@ export default function ResumenDiarioPage() {
           </div>
 
           <div className="proto-alert warning drawer-editor-note" style={{ fontSize: 12 }}>
-            <strong>Nota:</strong> Un ticket deja el resumen pendiente. Consulta su estado para confirmar la aceptación o el rechazo de SUNAT. Los códigos son 1: adicionar, 2: modificar y 3: anular.
+            <strong>Nota:</strong> Un ticket deja el resumen pendiente. Consulta su estado para confirmar la aceptación o el rechazo de SUNAT. Los códigos son 1: adicionar y 2: modificar. Para anular una boleta, usa la opción «Dar de baja» desde el comprobante; así Inkora la marca como anulada.
           </div>
         </form>
       </Drawer>

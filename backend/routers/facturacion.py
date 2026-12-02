@@ -1837,11 +1837,11 @@ def enviar_resumen_diario(
         current_user,
         beta_feature_flags.FISCAL_FEATURE_DAILY_SUMMARY,
     )
-    provider_payload = facturacion_service.build_resumen_diario_payload(
-        payload.model_dump(by_alias=True),
-        current_user,
-    )
     try:
+        provider_payload = facturacion_service.build_resumen_diario_payload(
+            payload.model_dump(by_alias=True),
+            current_user,
+        )
         void_recovery_service.ensure_manual_batch_available(db, current_user.tenant_id, provider_payload)
     except ValueError as exc:
         _raise_value_error_as_http(exc)
