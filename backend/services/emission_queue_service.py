@@ -5,7 +5,7 @@ import json
 import math
 import signal
 import threading
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from threading import Thread
 from types import SimpleNamespace
 from uuid import uuid4
@@ -265,6 +265,7 @@ def enqueue_void_document_job(
     user: models.User,
     *,
     motivo: str,
+    fecha_baja: date | None = None,
 ):
     if comprobante.tenant_id != user.tenant_id:
         raise ValueError("El comprobante no pertenece a la empresa autenticada.")
@@ -285,7 +286,7 @@ def enqueue_void_document_job(
     inventory_service.ensure_document_void_inventory_safe(db, comprobante)
     if sale_dispatch_service.active_dispatch_allocation_exists(db, comprobante.tenant_id, comprobante.id):
         raise ValueError("La baja requiere resolver antes las reservas o cobertura GRE.")
-    snapshot = void_recovery_service.prepare_snapshot(db, comprobante, user, motivo)
+    snapshot = void_recovery_service.prepare_snapshot(db, comprobante, user, motivo, issue_date=fecha_baja)
     job = crud.create_emission_job(
         db,
         tenant_id=comprobante.tenant_id,

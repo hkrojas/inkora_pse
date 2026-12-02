@@ -1199,7 +1199,7 @@ def anular_documento(
     try:
         emission_queue_service.resolve_emission_mode(mode)  # validate legacy mode
         job, _ = emission_queue_service.enqueue_void_document_job(
-            db, comprobante, current_user, motivo=data.motivo)
+            db, comprobante, current_user, motivo=data.motivo, fecha_baja=data.fecha_baja)
         return _build_async_job_response(
             job, message="Solicitud de baja registrada; Inkora confirmará su resultado automáticamente.",
             resource_id=comprobante.id, internal_order_number=comprobante.internal_order_number)

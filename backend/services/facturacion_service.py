@@ -1659,7 +1659,7 @@ def _build_summary_payload(comprobante, motivo: str, user) -> dict:
 
     return {
         "fecGeneracion": fecha_operacion,
-        "fecResumen": fecha_operacion,
+        "fecResumen": fiscal_time.iso_lima(comprobante.fecha_emision),
         "correlativo": _build_batch_correlativo(fecha_operacion),
         "moneda": comprobante.moneda or "PEN",
         "company": _build_company_payload(user),
@@ -1689,8 +1689,8 @@ def _build_summary_payload(comprobante, motivo: str, user) -> dict:
 
 
 def anular_comprobante(comprobante: models.Cotizacion, motivo: str, user: models.User):
-    fecha_generacion = _current_issue_datetime()
-    fecha_comunicacion = _current_issue_datetime(plus_minutes=1)
+    fecha_generacion = fiscal_time.iso_lima(comprobante.fecha_emision)
+    fecha_comunicacion = _current_issue_datetime()
     payload = {
         "correlativo": _build_batch_correlativo(fecha_comunicacion),
         "fecGeneracion": fecha_generacion,

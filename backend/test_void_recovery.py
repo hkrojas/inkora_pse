@@ -153,14 +153,82 @@ def test_matching_rejection_is_terminal_without_stock_reversal(db_session, monke
     assert send.call_count == 1
 
 
-def test_batch_dates_use_original_issue_day_and_current_generation_day(db_session):
-    _, user, document = accepted_document(db_session)
+@pytest.mark.parametrize("kind", ["01", "03"])
+def test_batch_dates_use_original_issue_day_and_current_generation_day(db_session, kind):
+    _, user, document = accepted_document(db_session, kind=kind)
     job = enqueue(db_session, user, document)
     root = ET.fromstring(job.payload_snapshot["void_xml"])
     ns = {"cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"}
     assert root.findtext("cbc:ReferenceDate", namespaces=ns) == document.fecha_emision.date().isoformat()
     assert root.findtext("cbc:IssueDate", namespaces=ns) == fiscal_time.today_lima().isoformat()
     assert fiscal_time.today_lima().strftime("%Y%m%d") in job.payload_snapshot["void_filename"]
+
+
+@pytest.mark.parametrize("kind", ["01", "03"])
+@pytest.mark.parametrize("days_ago", [0, 1, 2])
+def test_selected_void_date_freezes_xml_identity_but_keeps_real_request_time(db_session, monkeypatch, kind, days_ago):
+    _, user, document = accepted_document(db_session, kind=kind)
+    now = fiscal_time.now_lima().replace(microsecond=0)
+    monkeypatch.setattr(fiscal_time, "now_lima", lambda: now)
+    selected_day = now.date() - timedelta(days=days_ago)
+    job, _ = queue.enqueue_void_document_job(
+        db_session, document, user, motivo="Documento no otorgado", fecha_baja=selected_day)
+    snapshot = job.payload_snapshot
+    root = ET.fromstring(snapshot["void_xml"])
+    ns = {"cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"}
+    prefix = "RA" if kind == "01" else "RC"
+    batch = f"{prefix}-{selected_day:%Y%m%d}-00001"
+    assert root.findtext("cbc:ReferenceDate", namespaces=ns) == document.fecha_emision.date().isoformat()
+    assert root.findtext("cbc:IssueDate", namespaces=ns) == selected_day.isoformat()
+    assert root.findtext("cbc:ID", namespaces=ns) == batch
+    assert snapshot["void_filename"].endswith(batch)
+    assert snapshot["requested_at"] == fiscal_time.iso_lima(now)
+    # A repeated request must not alter the frozen batch, even with an invalid date.
+    repeated, created = queue.enqueue_void_document_job(
+        db_session, document, user, motivo="Otro motivo", fecha_baja=now.date() + timedelta(days=1))
+    assert not created and repeated.id == job.id and repeated.payload_snapshot == snapshot
+
+
+@pytest.mark.parametrize("invalid", ["before_issue", "future", "expired_cdr"])
+def test_api_rejects_invalid_void_dates_using_real_cdr_deadline(db_session, invalid):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from routers.facturacion import anular_documento
+    _, user, document = accepted_document(db_session)
+    selected_day = fiscal_time.today_lima() - timedelta(days=1)
+    if invalid == "before_issue":
+        selected_day = document.fecha_emision.date() - timedelta(days=1)
+    elif invalid == "future":
+        selected_day = fiscal_time.today_lima() + timedelta(days=1)
+    else:
+        document.fecha_emision -= timedelta(days=10)
+        document.provider_verified_at -= timedelta(days=8)
+        selected_day = fiscal_time.today_lima() - timedelta(days=7)
+        db_session.commit()
+    action = getattr(anular_documento, "__wrapped__", anular_documento)
+    data = schemas.AnulacionCreate(comprobante_id=document.id, motivo="Error",
+        confirmed_not_delivered=True, fecha_baja=selected_day)
+    with pytest.raises(HTTPException) as error:
+        action(Request({"type": "http"}), data, db_session, user, user, "async")
+    assert error.value.status_code == 400
+    expected = {"before_issue": "anterior", "future": "futura", "expired_cdr": "plazo"}
+    assert expected[invalid] in str(error.value.detail)
+    db_session.rollback()
+    assert db_session.query(models.DocumentEmissionJob).count() == 0
+
+
+def test_api_passes_selected_void_date_to_frozen_batch(db_session):
+    from starlette.requests import Request
+    from routers.facturacion import anular_documento
+    _, user, document = accepted_document(db_session, kind="01")
+    selected_day = fiscal_time.today_lima() - timedelta(days=1)
+    action = getattr(anular_documento, "__wrapped__", anular_documento)
+    response = action(Request({"type": "http"}), schemas.AnulacionCreate(
+        comprobante_id=document.id, motivo="Error", confirmed_not_delivered=True,
+        fecha_baja=selected_day), db_session, user, user, "async")
+    assert response.status_code == 202
+    job = db_session.get(models.DocumentEmissionJob, json.loads(response.body)["job_id"])
+    assert job.payload_snapshot["void_payload"]["fecComunicacion"].startswith(selected_day.isoformat())
 
 
 @pytest.mark.parametrize("kind", ["07", "08"])

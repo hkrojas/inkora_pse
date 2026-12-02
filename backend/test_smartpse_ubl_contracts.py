@@ -256,13 +256,13 @@ def test_summary_voided_and_reversion_xml_use_batch_filename_prefixes():
     assert build_smartpse_filename(reversion) == "20123456789-RR-20260505-001"
 
 
-def test_batch_xml_and_filename_add_reference_date_for_numeric_correlativo():
+def test_batch_xml_and_filename_use_generation_date_for_numeric_correlativo():
     company = {"ruc": "20123456789", "razonSocial": "INKORA TEST SAC"}
     summary = {
         "tipoDoc": "RC",
         "correlativo": "1",
-        "fecGeneracion": "2026-05-04T00:00:00-05:00",
-        "fecResumen": "2026-05-05T00:00:00-05:00",
+        "fecGeneracion": "2026-05-05T00:00:00-05:00",
+        "fecResumen": "2026-05-02T00:00:00-05:00",
         "company": company,
         "details": [{"tipoDoc": "03", "serieNro": "B001-000001", "estado": "1", "total": 118}],
     }
@@ -280,8 +280,32 @@ def test_batch_xml_and_filename_add_reference_date_for_numeric_correlativo():
 
     assert summary_root.find("./cbc:ID", NS).text == "RC-20260505-00001"
     assert voided_root.find("./cbc:ID", NS).text == "RA-20260506-00002"
+    assert summary_root.find("./cbc:ReferenceDate", NS).text == "2026-05-02"
+    assert summary_root.find("./cbc:IssueDate", NS).text == "2026-05-05"
+    assert voided_root.find("./cbc:ReferenceDate", NS).text == "2026-05-04"
+    assert voided_root.find("./cbc:IssueDate", NS).text == "2026-05-06"
     assert build_smartpse_filename(summary) == "20123456789-RC-20260505-00001"
     assert build_smartpse_filename(voided) == "20123456789-RA-20260506-00002"
+
+
+@pytest.mark.parametrize("tipo_doc", ["RA", "RC"])
+def test_complete_batch_identifier_is_preserved_for_historical_reconciliation(tipo_doc):
+    payload = {"tipoDoc": tipo_doc, "correlativo": f"{tipo_doc}-20260501-001",
+        "fecGeneracion": "2026-05-04", "fecResumen": "2026-05-01",
+        "fecComunicacion": "2026-05-06", "company": {"ruc": "20123456789"}}
+    assert build_smartpse_filename(payload) == f"20123456789-{tipo_doc}-20260501-001"
+
+
+@pytest.mark.parametrize("kind,serie", [("20", "R001"), ("40", "P001")])
+def test_reversion_keeps_its_existing_date_mapping(kind, serie):
+    payload = {"tipoDoc": "RR", "correlativo": "1", "fecGeneracion": "2026-05-01",
+        "fecComunicacion": "2026-05-03", "company": {"ruc": "20123456789"},
+        "details": [{"tipoDoc": kind, "serie": serie, "correlativo": "1"}]}
+    root = ET.fromstring(build_voided_document_xml(payload))
+    assert root.find("./cbc:IssueDate", NS).text == "2026-05-01"
+    assert root.find("./cbc:ReferenceDate", NS).text == "2026-05-03"
+    assert root.find("./cbc:ID", NS).text == "RR-20260503-00001"
+    assert build_smartpse_filename(payload) == "20123456789-RR-20260503-00001"
 
 
 def test_detraction_invoice_serializes_required_sunat_nodes():

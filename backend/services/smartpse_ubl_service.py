@@ -101,8 +101,9 @@ def _strip_batch_prefix(value) -> str:
 
 
 def _batch_reference_date(payload: dict, tipo_doc: str):
+    # RA/RC filenames identify the generation day (XML IssueDate).
     if tipo_doc == "RC":
-        return payload.get("fecResumen") or payload.get("fecGeneracion")
+        return payload.get("fecGeneracion") or payload.get("fecResumen")
     return payload.get("fecComunicacion") or payload.get("fecResumen") or payload.get("fecGeneracion")
 
 
@@ -111,6 +112,8 @@ def normalize_batch_correlativo(payload: dict, tipo_doc: str) -> str:
     tipo_doc = str(tipo_doc or payload.get("tipoDoc") or "").strip().upper()
     raw = _strip_batch_prefix(payload.get("correlativo"))
     if _DATE_PREFIXED_CORRELATIVO_RE.match(raw):
+        # Complete identifiers may already have been submitted. Never rename
+        # a frozen batch when reconciling historical evidence.
         return raw
 
     suffix = raw or "1"
@@ -486,8 +489,14 @@ def build_voided_document_xml(payload: dict) -> str:
     tipo_doc = str(payload.get("tipoDoc") or "RA").upper()
     batch_correlativo = normalize_batch_correlativo(payload, tipo_doc)
     _add(root, "cbc", "ID", f"{tipo_doc}-{batch_correlativo}")
-    gen_date, _ = _date_time(payload.get("fecGeneracion"))
-    ref_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
+    if tipo_doc == "RA":
+        # API RA: generation of the original document, then communication of its cancellation.
+        ref_date, _ = _date_time(payload.get("fecGeneracion"))
+        gen_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
+    else:
+        # RR has its own existing retention/perception contract; do not apply RA's mapping.
+        gen_date, _ = _date_time(payload.get("fecGeneracion"))
+        ref_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
     _add(root, "cbc", "ReferenceDate", ref_date)
     _add(root, "cbc", "IssueDate", gen_date)
     company = _company(payload)
