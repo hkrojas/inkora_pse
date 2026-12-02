@@ -102,7 +102,8 @@ def _strip_batch_prefix(value) -> str:
 
 def _batch_reference_date(payload: dict, tipo_doc: str):
     if tipo_doc == "RC":
-        return payload.get("fecResumen") or payload.get("fecGeneracion")
+        # SUNAT 2346: the RC ID/filename date must match cbc:IssueDate.
+        return payload.get("fecGeneracion")
     return payload.get("fecComunicacion") or payload.get("fecResumen") or payload.get("fecGeneracion")
 
 
@@ -111,6 +112,8 @@ def normalize_batch_correlativo(payload: dict, tipo_doc: str) -> str:
     tipo_doc = str(tipo_doc or payload.get("tipoDoc") or "").strip().upper()
     raw = _strip_batch_prefix(payload.get("correlativo"))
     if _DATE_PREFIXED_CORRELATIVO_RE.match(raw):
+        # Preserve frozen identities for ticket/CDR reconciliation. New manual
+        # RC submissions validate this prefix in build_resumen_diario_payload.
         return raw
 
     suffix = raw or "1"

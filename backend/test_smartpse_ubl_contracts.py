@@ -256,13 +256,13 @@ def test_summary_voided_and_reversion_xml_use_batch_filename_prefixes():
     assert build_smartpse_filename(reversion) == "20123456789-RR-20260505-001"
 
 
-def test_batch_xml_and_filename_add_reference_date_for_numeric_correlativo():
+def test_batch_xml_and_filename_use_rc_issue_date_for_numeric_correlativo():
     company = {"ruc": "20123456789", "razonSocial": "INKORA TEST SAC"}
     summary = {
         "tipoDoc": "RC",
         "correlativo": "1",
-        "fecGeneracion": "2026-05-04T00:00:00-05:00",
-        "fecResumen": "2026-05-05T00:00:00-05:00",
+        "fecGeneracion": "2026-11-30T00:00:00-05:00",
+        "fecResumen": "2026-11-24T00:00:00-05:00",
         "company": company,
         "details": [{"tipoDoc": "03", "serieNro": "B001-000001", "estado": "1", "total": 118}],
     }
@@ -278,9 +278,11 @@ def test_batch_xml_and_filename_add_reference_date_for_numeric_correlativo():
     summary_root = ET.fromstring(build_summary_document_xml(summary))
     voided_root = ET.fromstring(build_voided_document_xml(voided))
 
-    assert summary_root.find("./cbc:ID", NS).text == "RC-20260505-00001"
+    assert summary_root.find("./cbc:ID", NS).text == "RC-20261130-00001"
+    assert summary_root.find("./cbc:IssueDate", NS).text == "2026-11-30"
+    assert summary_root.find("./cbc:ReferenceDate", NS).text == "2026-11-24"
     assert voided_root.find("./cbc:ID", NS).text == "RA-20260506-00002"
-    assert build_smartpse_filename(summary) == "20123456789-RC-20260505-00001"
+    assert build_smartpse_filename(summary) == "20123456789-RC-20261130-00001"
     assert build_smartpse_filename(voided) == "20123456789-RA-20260506-00002"
 
 

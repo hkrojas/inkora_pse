@@ -271,6 +271,103 @@ def test_ambiguous_send_remains_pending_for_consultation(context, db_session):
     assert newest.success is False
 
 
+@pytest.mark.parametrize("invalid, message", [
+    ({"details": [dict(_payload()["details"][0], estado="3")]},
+     "Para anular una boleta use la opción Dar de baja del comprobante; así Inkora la marca como anulada."),
+    ({"details": [_payload()["details"][0], dict(_payload()["details"][0], estado="3")]},
+     "Para anular una boleta use la opción Dar de baja del comprobante; así Inkora la marca como anulada."),
+    ({"fecResumen": "2026-12-01"}, "fecResumen"),
+    ({"correlativo": "20261124-2"}, "fecha del correlativo RC"),
+    ({"correlativo": "RC-20261124-2"}, "fecha del correlativo RC"),
+])
+def test_invalid_manual_summary_is_400_without_persistence_or_provider(context, db_session, invalid, message):
+    _, _, _, client = context
+    payload = dict(_payload(), correlativo="2", fecGeneracion="2026-11-30", fecResumen="2026-11-24")
+    payload.pop("company")
+    payload.update(invalid)
+    count = db_session.query(models.ResumenDiario).count()
+    with patch("services.facturacion_service.smartpse_client.get_default_client") as provider:
+        response = client.post("/resumen-diario/enviar", json=payload)
+    assert response.status_code == 400
+    assert message in response.json()["detail"]
+    assert db_session.query(models.ResumenDiario).count() == count
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["1", "2"])
+@pytest.mark.parametrize("correlativo, expected", [
+    ("2", "20261130-00002"), ("20261130-2", "20261130-2"), ("RC-20261130-2", "20261130-2"),
+])
+def test_manual_summary_uses_generation_identity_and_preserves_states(context, db_session, state, correlativo, expected):
+    from xml.etree import ElementTree as ET
+    from services.smartpse_ubl_service import NS
+
+    _, _, _, client = context
+    payload = dict(_payload(), correlativo=correlativo, fecGeneracion="2026-11-30", fecResumen="2026-11-24")
+    payload.pop("company")
+    payload["details"][0]["estado"] = state
+    provider = Mock()
+    provider.process_xml.return_value = {"estado": 202, "ticket": "manual-ticket"}
+    with patch("services.facturacion_service.smartpse_client.get_default_client", return_value=provider):
+        response = client.post("/resumen-diario/enviar", json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["correlativo"] == expected
+    assert response.json()["status"] == "pending"
+    assert provider.process_xml.call_count == 1
+    _, filename, xml_content = provider.process_xml.call_args.args
+    assert filename == f"20123456789-RC-{expected}"
+    root = ET.fromstring(xml_content)
+    assert root.findtext("cbc:ID", namespaces=NS) == f"RC-{expected}"
+    assert root.findtext("cbc:IssueDate", namespaces=NS) == "2026-11-30"
+    assert root.findtext("cbc:ReferenceDate", namespaces=NS) == "2026-11-24"
+    assert root.findtext("sac:SummaryDocumentsLine/cac:Status/cbc:ConditionCode", namespaces=NS) == state
+    saved = db_session.query(models.ResumenDiario).filter_by(correlativo=expected).one()
+    assert saved.payload_snapshot["details"][0]["estado"] == state
+    provider.consult_ticket.assert_not_called()
+
+
+def test_manual_summary_allows_same_calendar_day_with_different_times(context):
+    _, user, _, _ = context
+    payload = dict(_payload(), fecGeneracion="2026-11-30T00:00:00-05:00",
+                   fecResumen="2026-11-30T23:59:59-05:00", correlativo="2")
+    assert facturacion_service.build_resumen_diario_payload(payload, user)["correlativo"] == "20261130-00002"
+
+
+def test_numeric_manual_counter_cannot_reuse_automatic_batch_generation_identity(db_session):
+    from services import void_recovery_service
+    from test_void_recovery import accepted_document, enqueue
+
+    _, user, document = accepted_document(db_session, suffix="504")
+    job = enqueue(db_session, user, document)
+    frozen = job.payload_snapshot["void_payload"]
+    assert frozen["fecResumen"][:10] != frozen["fecGeneracion"][:10]
+    day, counter = frozen["correlativo"].split("-")
+    assert day == frozen["fecGeneracion"][:10].replace("-", "")
+    assert frozen["details"][0]["estado"] == "3"
+    assert job.payload_snapshot["void_filename"] == f"{user.tenant.business_ruc}-RC-{frozen['correlativo']}"
+
+    manual = dict(frozen, correlativo=str(int(counter)),
+                  details=[dict(frozen["details"][0], estado="1")])
+    prepared = facturacion_service.build_resumen_diario_payload(manual, user)
+    assert prepared["correlativo"] == frozen["correlativo"]
+    with pytest.raises(ValueError, match="registrado o reservado"):
+        void_recovery_service.ensure_manual_batch_available(db_session, user.tenant_id, prepared)
+
+
+def test_consultation_preserves_legacy_explicit_identity_when_dates_differ(context, db_session):
+    _, _, row, client = context
+    row.payload_snapshot = dict(row.payload_snapshot, fecGeneracion="2026-10-06T00:00:00-05:00")
+    db_session.commit()
+    provider = Mock()
+    provider.consult_ticket.return_value = {"estado": 200, "cdr": _cdr()}
+    with patch("services.facturacion_service.smartpse_client.get_default_client", return_value=provider):
+        response = client.post(f"/resumen-diario/{row.id}/consultar")
+    assert response.status_code == 200
+    assert response.json()["status"] == "sent"
+    assert provider.consult_ticket.call_args.args[1] == "20123456789-RC-20261005-1"
+    provider.process_xml.assert_not_called()
+
+
 @pytest.mark.parametrize("tipo", ["01", "03"])
 def test_high_amount_sales_use_the_same_existing_emission_path(db_session, tipo):
     from decimal import Decimal

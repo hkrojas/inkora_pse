@@ -92,7 +92,9 @@ for (const sendStatus of [200, 502]) {
       const state = form.locator('.ink-select-trigger').first();
       await state.click();
       await expect(qa.page.getByRole('option', { name: '2 - Modificar', exact: true })).toBeVisible();
-      await qa.page.getByRole('option', { name: '3 - Anular', exact: true }).click();
+      await expect(qa.page.getByRole('option', { name: '3 - Anular', exact: true })).toHaveCount(0);
+      await qa.page.getByRole('option', { name: '2 - Modificar', exact: true }).click();
+      await expect(form).toContainText('Dar de baja');
       await form.getByPlaceholder('00000000', { exact: true }).fill('12345678');
       const amounts = form.getByPlaceholder('0.00', { exact: true });
       await amounts.nth(0).fill('118'); await amounts.nth(1).fill('100'); await amounts.nth(2).fill('18');
@@ -100,7 +102,7 @@ for (const sendStatus of [200, 502]) {
       await send.click();
       await expect.poll(() => qa.calls.length).toBe(1);
       await expect(send).toBeDisabled();
-      expect(qa.calls[0].payload.details[0].estado).toBe('3');
+      expect(qa.calls[0].payload.details[0].estado).toBe('2');
       qa.release();
       await expect(form).toHaveCount(0);
       await expect(qa.page.locator('.summary-status-actions').getByText('Pendiente de confirmación', { exact: true })).toBeVisible();

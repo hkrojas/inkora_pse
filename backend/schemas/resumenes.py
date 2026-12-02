@@ -109,6 +109,8 @@ class ResumenDiarioDetalleCreate(StrictInputModel):
     @classmethod
     def validate_estado(cls, value: str) -> str:
         normalized = str(value or "").strip()
+        # Keep catalog 19 parseable; the manual service rejects state 3 with
+        # HTTP 400 and directs the user to the synchronized fiscal void flow.
         if normalized not in {"1", "2", "3"}:
             raise ValueError("Estado de resumen invalido. Use 1, 2 o 3.")
         return normalized
