@@ -657,7 +657,7 @@ export default function ResumenDiarioPage() {
           </div>
 
           <div className="proto-alert warning drawer-editor-note" style={{ fontSize: 12 }}>
-            <strong>Nota:</strong> Un ticket deja el resumen pendiente. Consulta su estado para confirmar la aceptación o el rechazo de SUNAT. Los códigos son 1: adicionar, 2: modificar y 3: anular.
+            <strong>Nota:</strong> Un ticket deja el resumen pendiente. Consulta su estado para confirmar la aceptación o el rechazo de SUNAT. Los códigos son 1: adicionar y 2: modificar. Para anular una boleta, usa la opción «Dar de baja» desde el comprobante; así Inkora la marca como anulada.
           </div>
         </form>
       </Drawer>

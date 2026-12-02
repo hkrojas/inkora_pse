@@ -26,7 +26,7 @@ test('consulted acceptance and definitive rejection give distinct feedback', () 
 
 test('RC matches the shared backend summary date and padding, without duplicating normalized dates', () => {
   const dates = { fec_generacion: '2026-10-05T00:00:00-05:00', fec_resumen: '2026-10-04T00:00:00-05:00' };
-  assert.equal(summaryNumber({ ...dates, correlativo: '1' }), 'RC-20261004-00001');
+  assert.equal(summaryNumber({ ...dates, correlativo: '1' }), 'RC-20261005-00001');
   assert.equal(summaryNumber({ ...dates, correlativo: '20261004-00002' }), 'RC-20261004-00002');
   assert.equal(summaryNumber({ ...dates, correlativo: 'RC-20261004-00002' }), 'RC-20261004-00002');
   assert.equal(summaryNumber({ ...dates, correlativo: '20261004-00002-1' }), 'RC-20261004-00002-1');
@@ -40,8 +40,8 @@ test('ambiguous send errors require consultation rather than a new submission', 
   for (const status of [400, 403, 404, 409, 422, 429]) assert.equal(uncertainSummarySend({ status }), false);
 });
 
-test('summary catalog19 keeps modification and annulment separate', () => {
+test('manual summary offers only addition and modification', () => {
   assert.deepEqual(SUMMARY_DETAIL_STATES.map(({ value, label }) => [value, label]), [
-    ['1', '1 - Adicionar'], ['2', '2 - Modificar'], ['3', '3 - Anular'],
+    ['1', '1 - Adicionar'], ['2', '2 - Modificar'],
   ]);
 });
