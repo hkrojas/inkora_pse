@@ -15,6 +15,6 @@ export const cotizaciones = {
   pagos:   (id)          => api.get(`/cotizaciones/${id}/pagos`),
   addPago: (id, data)    => api.post(`/cotizaciones/${id}/pagos`, data),
   notas:   (payload)     => api.post('/notas/emitir', payload),
-  anular:  (payload)     => api.post('/bajas/anular', payload),
+  anular:  (payload)     => api.post('/bajas/anular', payload, { timeoutMs: 60000 }),
   remove:  (id)          => api.delete(`/cotizaciones/${id}`),
 };

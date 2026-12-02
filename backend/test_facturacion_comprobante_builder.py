@@ -2,10 +2,13 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from xml.etree import ElementTree as ET
+
+import pytest
 
 from schemas.resumenes import ResumenDiarioCreate
 from schemas.reversiones import ReversionCreate
-from services import facturacion_service
+from services import facturacion_service, smartpse_ubl_service
 
 
 def _mock_item():
@@ -159,6 +162,43 @@ def _mock_cotizacion(**overrides):
     }
     data.update(overrides)
     return SimpleNamespace(**data)
+
+
+@pytest.mark.parametrize("kind,serie,prefix,endpoint", [
+    ("01", "F001", "RA", "/voided/send"), ("03", "B001", "RC", "/summary/send"),
+])
+def test_legacy_void_builder_uses_original_date_and_real_communication_day(monkeypatch, kind, serie, prefix, endpoint):
+    import fiscal_time
+    now = datetime(2026, 12, 1, 23, 59, 50, tzinfo=fiscal_time.LIMA_TZ)
+    monkeypatch.setattr(fiscal_time, "now_lima", lambda: now)
+    document = _mock_cotizacion(tipo_comprobante=kind, serie=serie,
+        fecha_emision=datetime(2026, 11, 28, 10, 0))
+    with patch.object(facturacion_service, "_enviar_a_api") as send:
+        facturacion_service.anular_comprobante(document, "Error", _mock_user())
+    payload, _, actual_endpoint = send.call_args.args
+    assert actual_endpoint == endpoint
+    prepared = facturacion_service._prepare_smartpse_payload(payload, endpoint)
+    root = ET.fromstring(facturacion_service._build_smartpse_xml(prepared, endpoint))
+    ns = {"cbc": smartpse_ubl_service.NS["cbc"]}
+    assert root.findtext("cbc:ReferenceDate", namespaces=ns) == "2026-11-28"
+    assert root.findtext("cbc:IssueDate", namespaces=ns) == "2026-12-01"
+    # Legacy batches use the second of the day; automatic jobs reserve a counter.
+    assert root.findtext("cbc:ID", namespaces=ns) == f"{prefix}-20261201-86390"
+    assert smartpse_ubl_service.build_smartpse_filename(prepared).endswith(f"{prefix}-20261201-86390")
+
+
+def test_emitir_comunicacion_baja_uses_ra_date_mapping():
+    payload = {"correlativo": "1", "fecGeneracion": "2026-11-28",
+        "fecComunicacion": "2026-12-01", "company": {"ruc": "20123456789"}, "details": []}
+    client = _FakeSmartPSEClient([_smartpse_pending("ra-date-test", tag="VoidedDocuments")])
+    with _patch_smartpse(client):
+        facturacion_service.emitir_comunicacion_baja(payload, _mock_user())
+    _, filename, xml, _ = client.process_calls[0]
+    root = ET.fromstring(xml)
+    ns = {"cbc": smartpse_ubl_service.NS["cbc"]}
+    assert root.findtext("cbc:ReferenceDate", namespaces=ns) == "2026-11-28"
+    assert root.findtext("cbc:IssueDate", namespaces=ns) == "2026-12-01"
+    assert filename.endswith("RA-20261201-00001")
 
 
 def test_base_payload_credito_incluye_forma_pago_vencimiento_y_cuota():

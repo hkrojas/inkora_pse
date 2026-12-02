@@ -3,7 +3,7 @@
 The emission job owns the frozen batch and its evidence. A ticket, HTTP success,
 timeout or interrupted execution never authorizes an inventory reversal.
 """
-from datetime import timedelta, timezone
+from datetime import date, timedelta, timezone
 from xml.etree import ElementTree as ET
 
 from fastapi.encoders import jsonable_encoder
@@ -114,32 +114,41 @@ def _reserve_counter(db, tenant_id, prefix, day):
     raise ValueError("Se agotaron los correlativos de lotes de baja del día.")
 
 
-def prepare_snapshot(db, document, user, reason):
+def prepare_snapshot(db, document, user, reason, *, issue_date: date | None = None):
     from services import facturacion_service
 
     validate_document(document, user)
     now = fiscal_time.now_lima()
+    issued = fiscal_time.as_lima(document.fecha_emision).date()
+    if issue_date is not None:
+        if issue_date < issued:
+            raise ValueError("La fecha de la baja no puede ser anterior a la emisión del comprobante.")
+        if issue_date > now.date():
+            raise ValueError("La fecha de la baja no puede ser futura.")
+    # Only the batch date is selectable. Eligibility and requested_at use the real clock.
+    generation = now if issue_date is None else now.replace(
+        year=issue_date.year, month=issue_date.month, day=issue_date.day)
     prefix = "RC" if is_summary(document) else "RA"
     if prefix == "RC":
         payload = facturacion_service._build_summary_payload(document, reason, user)
-        payload["fecResumen"] = fiscal_time.iso_lima_wall_time(document.fecha_emision)
+        payload["fecResumen"] = fiscal_time.iso_lima(document.fecha_emision)
         if document.tipo_comprobante in {"07", "08"}:
             reference = document.nota_referencia
             if not reference or reference.tenant_id != document.tenant_id or reference.tipo_comprobante != "03":
                 raise ValueError("La nota requiere una boleta de referencia de la misma empresa.")
             payload["details"][0]["docReferencia"] = {
                 "tipoDoc": "03", "nroDoc": facturacion_service._document_number(reference)}
-        payload["fecGeneracion"] = fiscal_time.iso_lima(now)
+        payload["fecGeneracion"] = fiscal_time.iso_lima(generation)
     else:
         payload = {
             "company": facturacion_service._build_company_payload(user),
-            "fecGeneracion": fiscal_time.iso_lima_wall_time(document.fecha_emision),
-            "fecComunicacion": fiscal_time.iso_lima(now),
+            "fecGeneracion": fiscal_time.iso_lima(document.fecha_emision),
+            "fecComunicacion": fiscal_time.iso_lima(generation),
             "details": [{"tipoDoc": document.tipo_comprobante, "serie": document.serie,
                          "correlativo": str(document.correlativo), "desMotivoBaja": reason}],
         }
     payload["tipoDoc"] = prefix
-    payload["correlativo"] = _reserve_counter(db, document.tenant_id, prefix, now.strftime("%Y%m%d"))
+    payload["correlativo"] = _reserve_counter(db, document.tenant_id, prefix, generation.strftime("%Y%m%d"))
     endpoint = "/summary/send" if prefix == "RC" else "/voided/send"
     payload = jsonable_encoder(payload)
     return {

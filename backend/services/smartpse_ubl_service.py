@@ -101,9 +101,10 @@ def _strip_batch_prefix(value) -> str:
 
 
 def _batch_reference_date(payload: dict, tipo_doc: str):
+    # RA/RC filenames identify the generation day (XML IssueDate).
     if tipo_doc == "RC":
         # SUNAT 2346: the RC ID/filename date must match cbc:IssueDate.
-        return payload.get("fecGeneracion")
+        return payload.get("fecGeneracion") or payload.get("fecResumen")
     return payload.get("fecComunicacion") or payload.get("fecResumen") or payload.get("fecGeneracion")
 
 
@@ -489,8 +490,10 @@ def build_voided_document_xml(payload: dict) -> str:
     tipo_doc = str(payload.get("tipoDoc") or "RA").upper()
     batch_correlativo = normalize_batch_correlativo(payload, tipo_doc)
     _add(root, "cbc", "ID", f"{tipo_doc}-{batch_correlativo}")
-    gen_date, _ = _date_time(payload.get("fecGeneracion"))
-    ref_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
+    # RA and RR share SUNAT's contract: ReferenceDate is the issue day of the
+    # documents and IssueDate is the communication day, which also names the batch.
+    ref_date, _ = _date_time(payload.get("fecGeneracion"))
+    gen_date, _ = _date_time(payload.get("fecComunicacion") or payload.get("fecResumen"))
     _add(root, "cbc", "ReferenceDate", ref_date)
     _add(root, "cbc", "IssueDate", gen_date)
     company = _company(payload)

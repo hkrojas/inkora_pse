@@ -23,6 +23,10 @@ import Spinner from '../components/ui/Spinner';
 import Badge from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import ConfirmEmitDialog from '../components/documents/ConfirmEmitDialog';
+import VoidDateField from '../components/documents/VoidDateField';
+import { inputDateToday } from '../lib/utils/documents';
+import { fiscalVoidDateError, optionalVoidDate } from '../lib/utils/fiscalVoidDate';
+import { cotizaciones } from '../services/cotizaciones';
 import { DocumentTypeBadge } from '../components/documents/DocumentType';
 import { getSunatStatus, formatCurrency } from '../lib/utils/documents';
 
@@ -77,6 +81,7 @@ export default function BajasPage() {
 
   const [selected, setSelected] = useState(null);
   const [motivo, setMotivo] = useState('ERROR_EN_EL_RUC');
+  const [fechaBaja, setFechaBaja] = useState(inputDateToday);
   const [modalOpen, setModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -180,11 +185,14 @@ export default function BajasPage() {
   const handleOpen = (factura) => {
     setSelected(factura);
     setMotivo('ERROR_EN_EL_RUC');
+    setFechaBaja(inputDateToday());
     setModalOpen(true);
   };
 
   const handleConfirmClick = (e) => {
     e.preventDefault();
+    const dateError = fiscalVoidDateError(fechaBaja, selected?.fecha_emision);
+    if (dateError) { toast(dateError, 'error'); return; }
     setModalOpen(false);
     setConfirmOpen(true);
   };
@@ -192,7 +200,9 @@ export default function BajasPage() {
   const handleSubmit = async (notDelivered) => {
     setSubmitting(true);
     try {
-      const response = await api.post('/bajas/anular', { comprobante_id: selected.id, motivo, confirmed_not_delivered: notDelivered === true });
+      const dateError = fiscalVoidDateError(fechaBaja, selected.fecha_emision);
+      if (dateError) throw new Error(dateError);
+      const response = await cotizaciones.anular({ comprobante_id: selected.id, motivo, confirmed_not_delivered: notDelivered === true, ...optionalVoidDate(fechaBaja) });
       track({ job_id: response.job_id, job_status: response.job_status, job_action: 'void_fiscal_document' });
       toast('Solicitud de baja registrada. Inkora consultará automáticamente su aceptación; el documento conserva su estado hasta confirmarse.', 'info');
       setConfirmOpen(false);
@@ -508,6 +518,7 @@ export default function BajasPage() {
               <label className="label">Motivo de la baja <span style={{ color: 'var(--color-error)' }}>*</span></label>
               <CustomSelect value={motivo} onChange={setMotivo} options={MOTIVO_OPTS} />
             </div>
+            <VoidDateField value={fechaBaja} onChange={setFechaBaja} issuedAt={selected?.fecha_emision} disabled={submitting} />
           </div>
         </form>
       </Drawer>
@@ -525,6 +536,7 @@ export default function BajasPage() {
         moneda={selected?.moneda || 'PEN'}
         extraLines={[
           `Motivo: ${MOTIVO_OPTS.find((m) => m.value === motivo)?.label || '—'}`,
+          `Fecha de la baja: ${fechaBaja || inputDateToday()}`,
           'Esta accion es irreversible.',
         ]}
       />

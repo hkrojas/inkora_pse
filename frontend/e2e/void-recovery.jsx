@@ -16,7 +16,7 @@ localStorage.setItem('inkora-theme', params.get('theme') || 'light');
 const doc = { id: 42, document_kind: 'fiscal_document', tipo_comprobante: '03', serie: 'B001', correlativo: 42,
   document_number: 'B001-000042', estado: 'facturada', fiscal_status: 'emitted', provider_verification_status: 'verified',
   has_sunat_xml: true, has_sunat_cdr: true, sunat_accepted: true, sunat_xml_content: '<synthetic/>', sunat_cdr_content: '<synthetic/>',
-  total_venta: 118, moneda: 'PEN', fecha_emision: '2026-10-07T12:00:00-05:00', cliente: { razon_social: 'Cliente de prueba', numero_documento: '20123456789' } };
+  total_venta: 118, moneda: 'PEN', fecha_emision: '2026-11-28T12:00:00-05:00', cliente: { razon_social: 'Cliente de prueba', numero_documento: '20123456789' } };
 const state = window.voidQa = { calls: [], status: 'queued', revision: 1 };
 const originalFetch = window.fetch.bind(window);
 window.fetch = async (input, options = {}) => {
