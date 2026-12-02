@@ -2056,8 +2056,11 @@ def build_resumen_diario_payload(payload: dict, user) -> dict:
     prepared["moneda"] = str(prepared.get("moneda") or "PEN").strip().upper()
     prepared["fecGeneracion"] = _summary_datetime(prepared.get("fecGeneracion"))
     prepared["fecResumen"] = _summary_datetime(prepared.get("fecResumen"))
-    generation_date = datetime.fromisoformat(prepared["fecGeneracion"]).date()
-    summary_date = datetime.fromisoformat(prepared["fecResumen"]).date()
+    try:
+        generation_date = datetime.fromisoformat(prepared["fecGeneracion"]).date()
+        summary_date = datetime.fromisoformat(prepared["fecResumen"]).date()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Fecha de generación o de los comprobantes inválida.") from exc
     if summary_date > generation_date:
         raise ValueError("La fecha de los comprobantes (fecResumen) no puede ser posterior a la fecha de generación (fecGeneracion).")
     correlativo = str(prepared.get("correlativo") or "").strip().upper()
