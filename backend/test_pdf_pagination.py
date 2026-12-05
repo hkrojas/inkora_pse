@@ -199,3 +199,24 @@ def test_usd_y_descripciones_vacias():
 def test_cotizacion_sin_items():
     with render(0, 'quote') as pdf:
         assert len(pdf) == 1 and 'OP. GRAVADAS' in pdf[0].get_text()
+
+
+def test_ruc_unidad_y_numero_escapados():
+    doc = make_document(25)
+    doc.items[0].unidad_medida = 'AT&T'
+    doc.serie = 'A&amp;B'
+    tenant = make_tenant(business_ruc='R&D')
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, tenant).getvalue(), filetype='pdf') as pdf:
+        texts = [p.get_text() for p in pdf]
+        assert len(texts) > 1
+        assert 'AT&T' in texts[0] and 'AT&T;' not in texts[0]
+        assert 'RUC R&D' in texts[0] and 'RUC: R&D' in texts[0] and 'R&D;' not in ''.join(texts)
+        assert 'A&B-000123' in texts[0] and 'A&B-000123' in texts[1] and '&amp;' not in ''.join(texts)
+
+
+def test_xml_no_decodifica_dos_veces():
+    from test_pdf_generator import SAMPLE_INVOICE_XML
+    doc = make_document(0)
+    doc.sunat_xml_content = SAMPLE_INVOICE_XML.replace('ITEM XML', 'AT&amp;amp;T')
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, make_tenant()).getvalue(), filetype='pdf') as pdf:
+        assert 'AT&amp;T' in ''.join(p.get_text() for p in pdf)

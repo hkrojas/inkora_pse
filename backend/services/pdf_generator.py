@@ -79,7 +79,7 @@ def _build_continuation_header(company, title, number, width, border):
                 high = middle - 1
         name = name[:low] + "..."
     table = Table([[Paragraph(f"{_html_escape(name)}<br/>RUC {_paragraph_text(company['ruc'])}", left),
-                    Paragraph(f"{_html_escape(title)} {_html_escape(number)}<br/>CONTINUACI\u00d3N", right)]],
+                    Paragraph(f"{_paragraph_text(title)} {_paragraph_text(number)}<br/>CONTINUACI\u00d3N", right)]],
                   colWidths=[width * .55, width * .45])
     table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
@@ -884,7 +884,7 @@ def _build_xml_line_context(parsed_xml: dict):
             {
                 "indice": idx,
                 "codigo": str(line.get("code") or f"ITEM-{str(idx).zfill(3)}"),
-                "descripcion": _paragraph_text(line.get("description")),
+                "descripcion": _paragraph_text(line.get("description"), unescape=False),
                 "cantidad": cantidad,
                 "unidad": str(line.get("unit_code") or "UND"),
                 "valor_unitario": valor_unitario,
@@ -1008,12 +1008,16 @@ def _html_escape(value: object) -> str:
 
 
 
-def _paragraph_text(value: object) -> str:
-    """Escape user text while preserving the line breaks generated for paragraphs."""
+def _paragraph_text(value: object, *, unescape: bool = True) -> str:
+    """Escape user text while preserving the line breaks generated for paragraphs.
+
+    ``unescape=False`` is for values already decoded by an XML parser, whose
+    literal ``&amp;`` must not be decoded a second time.
+    """
     value = str(value or "").replace("\n", "<br/>")
     parts = re.split(r"(<br\s*/?>)", value, flags=re.IGNORECASE)
     return "".join("<br/>" if re.fullmatch(r"<br\s*/?>", part, re.IGNORECASE)
-                   else _html_escape(html.unescape(part)) for part in parts)
+                   else _html_escape(html.unescape(part) if unescape else part) for part in parts)
 
 
 def _paginate_rows(row_heights, first_cap, later_cap, tail_h):
@@ -2137,7 +2141,6 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         splitLongWords=0,
         wordWrap="LTR",
     )
-    section_title = ParagraphStyle(name="ModernSectionTitleFinal", parent=body_bold, textColor=color_principal, fontSize=13, leading=16)
     company_name_style = ParagraphStyle(name="ModernCompanyNameFinal", parent=body_bold, fontSize=11.6, leading=13.2)
     company_logo_fallback_style = ParagraphStyle(
         name="ModernLogoFallbackFinal",
@@ -2160,8 +2163,6 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         leading=18,
         textColor=colors.white,
     )
-    strip_label_style = ParagraphStyle(name="ModernStripLabelFinal", parent=body_bold_blue, fontSize=9.8, leading=12)
-    strip_value_style = ParagraphStyle(name="ModernStripValueFinal", parent=body, fontSize=10.8, leading=12)
     table_header_style = ParagraphStyle(
         name="ModernTableHeaderFinal",
         parent=body_bold_center,
@@ -2304,7 +2305,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
     company_rows = [
         [Paragraph(_paragraph_text(company_data["name"].upper() or "NOMBRE DEL NEGOCIO"), company_name_style)],
         [""],
-        [Paragraph(f"RUC {company_data['ruc']}", body)],
+        [Paragraph(f"RUC {_paragraph_text(company_data['ruc'])}", body)],
         [""],
         [Paragraph(_paragraph_text(company_data["address"]), body_small)],
     ]
@@ -2349,7 +2350,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
             document_title_style,
         ),
         number_paragraph=Paragraph(_paragraph_text(doc_number_str), document_number_style),
-        footer_paragraph=Paragraph(f"RUC: {company_data['ruc']}", body_bold_center),
+        footer_paragraph=Paragraph(f"RUC: {_paragraph_text(company_data['ruc'])}", body_bold_center),
         radius=4.5,
         stroke_width=1.5,
         band_fill=color_principal,
@@ -2402,7 +2403,6 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
     header_container.hAlign = "LEFT"
 
     color_strip = color_principal
-    strip_label_style.textColor = color_strip
     client_label_style = ParagraphStyle(
         "PdfClientLabel",
         parent=body_bold,
@@ -2530,7 +2530,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         detail_rows.append(
             [
                 Paragraph(str(item_data.get("indice") or ""), detail_center_style),
-                Paragraph(f"{_format_quantity(item_data['cantidad'])} {_display_unit_code(item_data.get('unidad'))}", detail_center_style),
+                Paragraph(f"{_format_quantity(item_data['cantidad'])} {_paragraph_text(_display_unit_code(item_data.get('unidad')))}", detail_center_style),
                 Paragraph(f"<nobr>{_html_escape(item_data.get('codigo') or '-')}</nobr>", detail_center_style),
                 Paragraph(item_data["descripcion"], detail_text_style),
                 Paragraph(_format_detail_money(simbolo, item_data.get("valor_unitario") or 0), detail_money_style),
