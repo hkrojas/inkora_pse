@@ -20,6 +20,7 @@ from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm, inch
 from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Flowable, Image, KeepInFrame, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from services import fiscal_qr_service, fiscal_xml_service, storage_service
@@ -34,6 +35,44 @@ getcontext().prec = 50
 MODERN_PDF_HEADER_HEIGHT = 5.0 * cm
 MODERN_PDF_DETAIL_VERTICAL_PADDING = 6.8
 MODERN_QUOTE_DETAIL_VERTICAL_PADDING = 6.12
+
+
+class _NumberedCanvas(Canvas):
+    """Add page numbers only after the total page count is known."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved_pages = []
+
+    def showPage(self):
+        self._saved_pages.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        count = len(self._saved_pages)
+        for state in self._saved_pages:
+            self.__dict__.update(state)
+            if count > 1:
+                self.saveState()
+                self.setFont("Helvetica", 7)
+                self.setFillColor(colors.grey)
+                self.drawRightString(A4[0] - 0.7 * cm + 6, 0.45 * cm,
+                                     f"P\u00e1gina {self._pageNumber} de {count}")
+                self.restoreState()
+            Canvas.showPage(self)
+        Canvas.save(self)
+
+
+def _build_continuation_header(company, title, number, width, border):
+    left = ParagraphStyle("ContinuationLeft", fontName="Helvetica-Bold", fontSize=8, leading=10)
+    right = ParagraphStyle("ContinuationRight", parent=left, alignment=TA_RIGHT)
+    table = Table([[Paragraph(f"{_html_escape(company['name'])}<br/>RUC {_html_escape(company['ruc'])}", left),
+                    Paragraph(f"{_html_escape(title)} {_html_escape(number)}<br/>CONTINUACI\u00d3N", right)]],
+                  colWidths=[width * .55, width * .45])
+    table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LINEBELOW", (0, 0), (-1, -1), .6, border)]))
+    return table
 
 
 def monto_a_letras(amount, currency_symbol):
@@ -2929,7 +2968,9 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         measured.wrap(ancho_total, 100000)
         header_h, *row_heights = measured._rowHeights
         first_cap = frame_height - sum(_measure_flowable_height(x, ancho_total) for x in elementos[:4]) - header_h - 5
-        later_cap = frame_height - header_h - 5
+        continuation = _build_continuation_header(company_data, doc_title_str, doc_number_str, ancho_total, color_borde)
+        cont_gap = 8
+        later_cap = frame_height - _measure_flowable_height(continuation, ancho_total) - cont_gap - header_h - 5
         tail = [Spacer(1, section_gap), totals_row, Spacer(1, section_gap), total_bar,
                 Spacer(1, section_gap), footer_block]
         tail_h = sum(_measure_flowable_height(x, ancho_total) for x in tail)
@@ -2963,15 +3004,17 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         elementos = [header_container, Spacer(1, section_gap), client_card, Spacer(1, section_gap)]
         for index, chunk in enumerate(chunks):
             if index:
-                elementos.append(PageBreak())
+                elementos.extend([PageBreak(), _build_continuation_header(company_data, doc_title_str, doc_number_str, ancho_total, color_borde), Spacer(1, cont_gap)])
+            elif not chunk and len(chunks) > 1:
+                elementos.append(Paragraph("El detalle de ?tems contin?a en la p?gina siguiente.", body_small))
             if chunk or len(chunks) == 1:
                 elementos.append(wrap_detail_table([detail_rows[0]] + [detail_rows[i + 1] for i in chunk]))
         if tail_separate:
-            elementos.append(PageBreak())
+            elementos.extend([PageBreak(), _build_continuation_header(company_data, doc_title_str, doc_number_str, ancho_total, color_borde), Spacer(1, cont_gap)])
         elementos.extend(tail)
 
     try:
-        doc.build(elementos, **build_kwargs)
+        doc.build(elementos, canvasmaker=_NumberedCanvas, **build_kwargs)
     except Exception as build_err:
         print(f"ERROR: Fallo la construccion del PDF moderno: {build_err}")
         traceback.print_exc()
