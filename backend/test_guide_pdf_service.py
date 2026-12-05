@@ -80,7 +80,8 @@ def _guide(**overrides):
         "estado": "pendiente_smartpse",
         "provider_response": {},
         "sunat_hash": None,
-        "cotizacion": SimpleNamespace(document_number="FA01-000178", cliente=None),
+        "cotizacion": SimpleNamespace(document_number="FA01-000178", serie="FA01", correlativo=178, tipo_comprobante="01", cliente=None),
+        "fiscal_document_id": 1,
         "goods_invoice_reference": None,
         "related_guide": None,
         "external_gre_reference": None,
@@ -358,7 +359,7 @@ def test_pdf_gre_31_muestra_emisor_transportista_y_gre_remitente():
     guide = _guide(
         tipo_documento="31",
         serie="V001",
-        related_guide=SimpleNamespace(serie="T001", correlativo=88),
+        external_gre_reference=SimpleNamespace(series="T001", number=88, issuer_ruc="20111111111"),
         transportista_razon_social="TRANSPORTES INKORA SAC",
         transportista_ruc="20555555555",
         transportista_nro_mtc="MTC-12345",
@@ -388,7 +389,7 @@ def test_pdf_guia_extensa_distribuye_todos_los_productos_con_maximo_diez_por_hoj
 
 def test_pdf_boleta_m1l_muestra_origen_y_no_inventa_conductor():
     guide = _guide(
-        cotizacion=SimpleNamespace(document_number="B001-000178", tipo_comprobante="03", cliente=None),
+        cotizacion=SimpleNamespace(document_number="B001-000178", serie="B001", correlativo=178, tipo_comprobante="03", cliente=None),
         modalidad_traslado="01",
         fecha_entrega_transportista=datetime(2026, 9, 18, 10, 0),
         indicador_m1_l=True,
@@ -408,3 +409,54 @@ def test_pdf_boleta_m1l_muestra_origen_y_no_inventa_conductor():
     assert any(label == "Escenario" and "M1/L" in value for label, value in rendered_rows)
     assert ("Observaciones", "Entrega coordinada con el destinatario.") in rendered_rows
     assert all(label != "Documento conductor" for label, _ in rendered_rows)
+
+
+@pytest.mark.parametrize("tipo,modalidad,m1,registro,esperado", [
+    ("31", "01", False, False, (True, True)),
+    ("09", "02", False, False, (True, True)),
+    ("09", "02", True, False, (True, False)),
+    ("09", "01", False, False, (False, False)),
+    ("09", "01", False, True, (True, True)),
+    ("09", "01", True, True, (True, False)),
+])
+def test_tabla_vehiculo_conductor(tipo, modalidad, m1, registro, esperado):
+    guide = _guide(tipo_documento=tipo, modalidad_traslado=modalidad, indicador_m1_l=m1, registrar_vehiculo_transportista=registro)
+    assert guide_pdf_service._declares_vehicle_and_driver(guide) == esperado
+
+
+def test_referencias_y_pagador_segun_tipo():
+    external = SimpleNamespace(series="T001", number=88, issuer_ruc="20111111111")
+    guide = _guide(tipo_documento="31", external_gre_reference=external, remitente_razon_social="REMITENTE SAC", remitente_nro_doc="20111111111", pagador_flete_tipo="Tercero", pagador_tipo_doc="6", pagador_nro_doc="20222222222", pagador_razon_social="TERCERO SAC")
+    with patch("services.guide_pdf_service._label_value", wraps=guide_pdf_service._label_value) as labels:
+        guide_pdf_service.build_guide_pdf(guide, _tenant())
+    rows = [(c.args[0], str(c.args[1])) for c in labels.call_args_list]
+    assert any(k == "Remitente" and "REMITENTE SAC" in v for k, v in rows)
+    assert any(k == "Pagador del flete" and "TERCERO SAC" in v for k, v in rows)
+    assert any(k == "GRE remitente relacionada" and "20111111111" in v for k, v in rows)
+    assert not {"Motivo", "Modalidad", "Factura de bienes", "Boleta de venta"} & {k for k, _ in rows}
+    for g in [_guide(fiscal_document_id=None), _guide(external_gre_reference=external)]:
+        with patch("services.guide_pdf_service._label_value", wraps=guide_pdf_service._label_value) as labels:
+            guide_pdf_service.build_guide_pdf(g, _tenant())
+        keys = [c.args[0] for c in labels.call_args_list]
+        assert "GRE remitente relacionada" not in keys
+        if not g.fiscal_document_id:
+            assert "Factura de bienes" not in keys
+
+
+def test_emitida_sin_cdr_y_ruc_de_xml_en_pie():
+    guide = _guide(estado="emitida", sunat_xml_content=SIGNED_GRE_XML.replace("20606751509", "20111111111"))
+    seen = []
+    original = guide_pdf_service.Paragraph
+    def capture(text, *args, **kwargs):
+        seen.append(str(text))
+        return original(text, *args, **kwargs)
+    with patch("services.guide_pdf_service.Paragraph", side_effect=capture):
+        guide_pdf_service.build_guide_pdf(guide, _tenant())
+    assert "EMITIDA ? SIN EVIDENCIA CDR" in seen
+    assert "ACEPTADA POR SUNAT" not in seen
+    # Accepted CDR without QR uses the signed XML RUC for the alternative verification.
+    guide.provider_response = {"cdr": CDR_XML.replace(f"<cbc:DocumentDescription>{SUNAT_QR_URL}</cbc:DocumentDescription>", "")}
+    seen.clear()
+    with patch("services.guide_pdf_service.Paragraph", side_effect=capture):
+        guide_pdf_service.build_guide_pdf(guide, _tenant())
+    assert any("sustento alternativo: RUC 20111111111" in x for x in seen)

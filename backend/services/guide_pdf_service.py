@@ -40,7 +40,7 @@ _STATUS_META = {
 
 def _text(value, fallback="-") -> str:
     rendered = str(value or "").strip()
-    return escape(rendered) if rendered else fallback
+    return escape(rendered).replace("\n", "<br/>") if rendered else fallback
 
 
 def _format_date(value) -> str:
@@ -147,9 +147,24 @@ def _transport_scenario(guide) -> str:
 
 
 def _gre_reference(guide) -> str | None:
-    return _reference_number(getattr(guide, "related_guide", None)) or _reference_number(
-        getattr(guide, "external_gre_reference", None)
-    )
+    if guide.tipo_documento != "31":
+        return None
+    return _reference_number(getattr(guide, "external_gre_reference", None))
+
+
+def _declares_vehicle_and_driver(guide):
+    if guide.tipo_documento == "31":
+        return True, True
+    if getattr(guide, "indicador_m1_l", False):
+        return True, False
+    if guide.modalidad_traslado == "01":
+        registered = bool(getattr(guide, "registrar_vehiculo_transportista", False))
+        return registered, registered
+    return True, True
+
+
+def _document_label(kind, number):
+    return f"{pdf_generator.obtener_etiqueta_tipo_doc(kind)} {number}" if number else "-"
 
 
 def _recipient(guide) -> tuple[str, str, str]:
@@ -172,7 +187,10 @@ def _recipient(guide) -> tuple[str, str, str]:
     # The destination of a GRE is a fiscal/logistics fact. A later customer master-data
     # update must not replace it in the printable representation.
     address = getattr(guide, "llegada_direccion", None) or getattr(client, "direccion", None) or "-"
-    return str(name), str(document), str(address)
+    kind = getattr(guide, "destinatario_tipo_doc", None) if getattr(guide, "destinatario_nro_doc", None) else getattr(client, "tipo_documento", None)
+    if not kind:
+        kind = "6" if len(str(document)) == 11 else "1"
+    return str(name), _document_label(kind, document), str(address)
 
 
 def _cdr_details(guide) -> dict:
@@ -407,8 +425,8 @@ def _build_items(items, start_index: int, width: float, styles: dict, palette: d
             [
                 Paragraph(str(index), styles["center"]),
                 Paragraph(_format_quantity(item.cantidad), styles["center"]),
-                Paragraph(_text(item.unidad_medida, "UND"), styles["center"]),
-                Paragraph(_text(getattr(item, "codigo_producto", None)), styles["center"]),
+                Paragraph(_text(pdf_generator._display_unit_code(item.unidad_medida)), styles["center"]),
+                Paragraph(_text(getattr(item, "codigo_producto", None) or f"ITEM-{index:03d}"), styles["center"]),
                 Paragraph(_text(item.descripcion), styles["body"]),
             ]
         )
@@ -529,12 +547,15 @@ def _build_footer(guide, tenant, width: float, styles: dict, palette: dict):
     )
     cdr_details = _cdr_details(guide)
     qr_content = _cdr_qr_content(guide, tenant)
+    issuer_ruc = _fiscal_identity(guide).get("issuer_ruc") or getattr(tenant, "business_ruc", None)
+    if str(guide.estado or "").lower() == "emitida" and not cdr_details["accepted"]:
+        status_label = "EMITIDA ? SIN EVIDENCIA CDR"
     if qr_content:
         right = [
             Paragraph(f"Representación impresa de la GRE {escape(guide.tipo_documento or '09')}.", styles["footer_title"]),
             Paragraph("Documento electrónico aceptado por SUNAT.", styles["body"]),
             Paragraph(
-                f"Verificación: RUC {_text(getattr(tenant, 'business_ruc', None))} · "
+                f"Verificación: RUC {_text(issuer_ruc)} · "
                 f"GRE {_text(_guide_number(guide))}",
                 styles["body"],
             ),
@@ -551,7 +572,7 @@ def _build_footer(guide, tenant, width: float, styles: dict, palette: dict):
         if str(guide.estado or "").lower() == "emitida" and cdr_details["accepted"]:
             message = (
                 "Documento electrónico aceptado por SUNAT. No se pudo obtener información QR válida "
-                f"del CDR; sustento alternativo: RUC {_text(getattr(tenant, 'business_ruc', None))}, "
+                f"del CDR; sustento alternativo: RUC {_text(issuer_ruc)}, "
                 f"serie y número {_text(_guide_number(guide))}."
             )
         else:
@@ -698,7 +719,9 @@ def build_guide_pdf(guide, tenant) -> bytes:
     modality = "Transporte público" if guide.modalidad_traslado == "01" else "Transporte privado"
     motive_labels = {
         "01": "Venta",
-        "04": "Traslado entre establecimientos de la misma empresa",
+        "02": "Compra", "04": "Traslado entre establecimientos de la misma empresa",
+        "08": "Importaci?n", "09": "Exportaci?n", "13": "Otros",
+        "14": "Venta sujeta a confirmaci?n del comprador",
     }
     motive = motive_labels.get(guide.motivo_traslado) or guide.descripcion_motivo or guide.motivo_traslado or "-"
     issue_date = fiscal_identity.get("issue_date") or guide.fecha_emision
@@ -736,68 +759,79 @@ def build_guide_pdf(guide, tenant) -> bytes:
     )
 
     recipient_rows = [
-        _label_value("Razón social", recipient_name, styles),
+        _label_value("Raz?n social", recipient_name, styles),
         _label_value("Documento", recipient_document, styles),
-        _label_value("Dirección", recipient_address, styles),
+        _label_value("Direcci?n", recipient_address, styles),
     ]
-    if guide.motivo_traslado == "04":
+    if guide.tipo_documento == "31":
+        recipient_rows.extend([
+            _label_value("Remitente", getattr(guide, "remitente_razon_social", None), styles),
+            _label_value("Documento remitente", _document_label(getattr(guide, "remitente_tipo_doc", None) or "6", getattr(guide, "remitente_nro_doc", None)), styles),
+        ])
+        if gre_reference:
+            external = guide.external_gre_reference
+            recipient_rows.append(_label_value("GRE remitente relacionada", f"{gre_reference} ? RUC {getattr(external, 'issuer_ruc', None) or '-'}", styles))
+    elif guide.motivo_traslado == "04":
         recipient_rows.append(_label_value("Transferencia interna", getattr(guide, "internal_order_number", None) or "-", styles))
-    else:
-        recipient_rows.append(_label_value(_source_document_label(guide), _invoice_reference(guide), styles))
-    if gre_reference:
-        recipient_rows.append(_label_value("GRE remitente relacionada", gre_reference, styles))
+    elif getattr(guide, "fiscal_document_id", None):
+        invoice = getattr(guide, "cotizacion", None)
+        if invoice and getattr(invoice, "serie", None) and getattr(invoice, "correlativo", None):
+            recipient_rows.append(_label_value(_source_document_label(guide), _reference_number(invoice), styles))
 
-    transfer_rows = [
-        _label_value("Motivo", motive, styles),
-        _label_value("Modalidad", modality, styles),
-        _label_value("Peso bruto", f"{_format_quantity(guide.peso_bruto_total)} {_text(guide.unidad_medida_peso, 'KGM')}", styles),
-        _label_value("Número de bultos", getattr(guide, "numero_bultos", None), styles),
+    transfer_rows = []
+    if guide.tipo_documento == "09":
+        transfer_rows.extend([_label_value("Motivo", motive, styles), _label_value("Modalidad", modality, styles)])
+    else:
+        payer = getattr(guide, "pagador_flete_tipo", None) or "Remitente"
+        if payer == "Tercero":
+            payer += " ? " + _document_label(getattr(guide, "pagador_tipo_doc", None), getattr(guide, "pagador_nro_doc", None)) + " ? " + (getattr(guide, "pagador_razon_social", None) or "-")
+        transfer_rows.append(_label_value("Pagador del flete", payer, styles))
+    unit = "kg" if (guide.unidad_medida_peso or "KGM") == "KGM" else pdf_generator._display_unit_code(guide.unidad_medida_peso)
+    transfer_rows.extend([
+        _label_value("Peso bruto", f"{_format_quantity(guide.peso_bruto_total)} {unit}", styles),
+        _label_value("N?mero de bultos", getattr(guide, "numero_bultos", None), styles),
         _label_value("Escenario", _transport_scenario(guide), styles),
-    ]
-    if guide.modalidad_traslado == "01" and getattr(guide, "fecha_entrega_transportista", None):
-        transfer_rows.append(_label_value("Entrega al transportista", _format_date(guide.fecha_entrega_transportista), styles))
-    if getattr(guide, "observaciones", None):
-        transfer_rows.append(_label_value("Observaciones", guide.observaciones, styles))
+    ])
+    if guide.tipo_documento == "09" and guide.modalidad_traslado == "01":
+        transfer_rows.append(_label_value("Entrega al transportista", _format_date(getattr(guide, "fecha_entrega_transportista", None) or guide.fecha_traslado), styles))
+    for label, field in [("Sustento de peso", "sustento_peso"), ("Observaciones", "observaciones")]:
+        if getattr(guide, field, None):
+            transfer_rows.append(_label_value(label, getattr(guide, field), styles))
+    if getattr(guide, "ind_transbordo", False):
+        transfer_rows.append(_label_value("Transbordo", "S?", styles))
+    issuer_ruc = fiscal_identity.get("issuer_ruc") or getattr(tenant, "business_ruc", None)
+    recipient_ruc = getattr(guide, "destinatario_nro_doc", None) or getattr(getattr(guide, "cliente", None), "numero_documento", None)
+    arrival_code = getattr(guide, "llegada_codigo_local", None) or ("0000" if guide.motivo_traslado == "04" or recipient_ruc == issuer_ruc else "")
     route_rows = [
-        _label_value(
-            "Punto de partida",
-            f"{getattr(guide, 'partida_codigo_local', None) or ''} · {guide.partida_ubigeo or ''} {guide.partida_direccion or ''}".strip(" ·"),
-            styles,
-        ),
-        _label_value(
-            "Punto de llegada",
-            f"{getattr(guide, 'llegada_codigo_local', None) or ''} · {guide.llegada_ubigeo or ''} {guide.llegada_direccion or ''}".strip(" ·"),
-            styles,
-        ),
+        _label_value("Punto de partida", f"{getattr(guide, 'partida_codigo_local', None) or '0000'} ? {guide.partida_ubigeo or ''} {guide.partida_direccion or ''}".strip(" ?"), styles),
+        _label_value("Punto de llegada", f"{arrival_code} ? {guide.llegada_ubigeo or ''} {guide.llegada_direccion or ''}".strip(" ?"), styles),
     ]
-    if getattr(guide, "num_contenedor", None):
-        route_rows.append(_label_value("Contenedor", guide.num_contenedor, styles))
-    if getattr(guide, "cod_puerto", None):
-        route_rows.append(_label_value("Puerto", guide.cod_puerto, styles))
+    for label, field in [("Contenedor", "num_contenedor"), ("Puerto", "cod_puerto")]:
+        if getattr(guide, field, None):
+            route_rows.append(_label_value(label, getattr(guide, field), styles))
 
     transport_rows = []
-    if (guide.modalidad_traslado == "01" and not getattr(guide, "indicador_m1_l", False)) or guide.tipo_documento == "31":
-        transport_rows.extend(
-            [
-                _label_value("Transportista", getattr(guide, "transportista_razon_social", None) or getattr(tenant, "business_name", None), styles),
-                _label_value("RUC transportista", getattr(guide, "transportista_ruc", None) or (getattr(tenant, "business_ruc", None) if guide.tipo_documento == "31" else None), styles),
-                _label_value("Registro MTC", getattr(guide, "transportista_nro_mtc", None), styles),
-            ]
-        )
-    if getattr(guide, "vehiculo_placa", None):
-        transport_rows.append(_label_value("Vehículo", guide.vehiculo_placa, styles))
-    if getattr(guide, "vehiculo_nro_circulacion", None):
-        transport_rows.append(_label_value("Nro. circulación", guide.vehiculo_nro_circulacion, styles))
-    if getattr(guide, "conductor_nro_doc", None):
-        transport_rows.extend(
-            [
-                _label_value("Conductor", " ".join(filter(None, [getattr(guide, "conductor_nombres", None), getattr(guide, "conductor_apellidos", None)])), styles),
-                _label_value("Documento conductor", f"Tipo {getattr(guide, 'conductor_tipo_doc', None) or '1'} - {guide.conductor_nro_doc}", styles),
-                _label_value("Licencia", getattr(guide, "conductor_licencia", None), styles),
-            ]
-        )
-    if getattr(guide, "transportista_acuerdo_confirmado_at", None):
-        transport_rows.append(_label_value("Acuerdo con transportista", "Confirmado y auditado", styles))
+    if guide.tipo_documento == "31" or (guide.modalidad_traslado == "01" and not getattr(guide, "indicador_m1_l", False)):
+        carrier_name = (fiscal_identity.get("issuer_name") or getattr(tenant, "business_name", None)) if guide.tipo_documento == "31" else getattr(guide, "transportista_razon_social", None)
+        carrier_ruc = issuer_ruc if guide.tipo_documento == "31" else getattr(guide, "transportista_ruc", None)
+        transport_rows.extend([_label_value("Transportista", carrier_name, styles), _label_value("RUC transportista", carrier_ruc, styles)])
+        if getattr(guide, "transportista_nro_mtc", None):
+            transport_rows.append(_label_value("Registro MTC", guide.transportista_nro_mtc, styles))
+    vehicle, driver = _declares_vehicle_and_driver(guide)
+    if vehicle and getattr(guide, "vehiculo_placa", None):
+        transport_rows.append(_label_value("Veh?culo", guide.vehiculo_placa, styles))
+    if vehicle and driver:
+        for label, field in [("Nro. circulaci?n", "vehiculo_nro_circulacion"), ("Nro. autorizaci?n", "vehiculo_nro_autorizacion")]:
+            if getattr(guide, field, None):
+                transport_rows.append(_label_value(label, getattr(guide, field), styles))
+        if getattr(guide, "vehiculo_nro_autorizacion", None) and getattr(guide, "vehiculo_cod_emisor", None):
+            transport_rows.append(_label_value("C?digo emisor", guide.vehiculo_cod_emisor, styles))
+    if driver and getattr(guide, "conductor_nro_doc", None):
+        transport_rows.extend([
+            _label_value("Conductor", " ".join(filter(None, [getattr(guide, "conductor_nombres", None), getattr(guide, "conductor_apellidos", None)])), styles),
+            _label_value("Documento conductor", _document_label(getattr(guide, "conductor_tipo_doc", None) or "1", guide.conductor_nro_doc), styles),
+            _label_value("Licencia", getattr(guide, "conductor_licencia", None), styles),
+        ])
 
     elements = [
         _build_header(guide, tenant, width, styles, palette, fiscal_identity),
