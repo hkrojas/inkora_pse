@@ -67,7 +67,18 @@ class _NumberedCanvas(Canvas):
 def _build_continuation_header(company, title, number, width, border):
     left = ParagraphStyle("ContinuationLeft", fontName="Helvetica-Bold", fontSize=8, leading=10)
     right = ParagraphStyle("ContinuationRight", parent=left, alignment=TA_RIGHT)
-    table = Table([[Paragraph(f"{_html_escape(company['name'])}<br/>RUC {_html_escape(company['ruc'])}", left),
+    name = html.unescape(str(company["name"] or ""))
+    available_width = max(1.0, width * .55)
+    if Paragraph(_html_escape(name), left).wrap(available_width, 100000)[1] > 2 * left.leading:
+        low, high = 0, len(name)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if Paragraph(_html_escape(name[:middle]) + "...", left).wrap(available_width, 100000)[1] <= 2 * left.leading:
+                low = middle
+            else:
+                high = middle - 1
+        name = name[:low] + "..."
+    table = Table([[Paragraph(f"{_html_escape(name)}<br/>RUC {_paragraph_text(company['ruc'])}", left),
                     Paragraph(f"{_html_escape(title)} {_html_escape(number)}<br/>CONTINUACI\u00d3N", right)]],
                   colWidths=[width * .55, width * .45])
     table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -289,9 +300,11 @@ def _build_payment_methods_text(
 
     payment_text = "<b>Datos para la Transferencia</b><br/>"
     if beneficiary_name:
-        payment_text += f"Beneficiario: {str(beneficiary_name).upper()}<br/><br/>"
+        payment_text += f"Beneficiario: {_paragraph_text(str(beneficiary_name).upper())}<br/><br/>"
 
     for method in normalized_methods:
+        method = {key: _paragraph_text(value) if key != "tipo" and isinstance(value, str) else value
+                  for key, value in method.items()}
         if method["tipo"] == "wallet":
             provider = method["proveedor"] or "Billetera digital"
             payment_text += f"<b>{provider}</b><br/>"
@@ -837,7 +850,7 @@ def _build_local_line_context(document_data):
             {
                 "indice": idx + 1,
                 "codigo": item_dict.get("codigo") or f"ITEM-{str(idx + 1).zfill(3)}",
-                "descripcion": str(item_dict["descripcion"]).replace("\n", "<br/>"),
+                "descripcion": _paragraph_text(item_dict["descripcion"]),
                 "cantidad": to_decimal(item_dict["unidades"]),
                 "unidad": str(item_dict.get("unidad") or "UND"),
                 "valor_unitario": line_totals["mto_valor_unitario"],
@@ -871,7 +884,7 @@ def _build_xml_line_context(parsed_xml: dict):
             {
                 "indice": idx,
                 "codigo": str(line.get("code") or f"ITEM-{str(idx).zfill(3)}"),
-                "descripcion": str(line.get("description") or "").replace("\n", "<br/>"),
+                "descripcion": _paragraph_text(line.get("description")),
                 "cantidad": cantidad,
                 "unidad": str(line.get("unit_code") or "UND"),
                 "valor_unitario": valor_unitario,
@@ -993,6 +1006,33 @@ def _html_escape(value: object) -> str:
         .replace(">", "&gt;")
     )
 
+
+
+def _paragraph_text(value: object) -> str:
+    """Escape user text while preserving the line breaks generated for paragraphs."""
+    value = str(value or "").replace("\n", "<br/>")
+    parts = re.split(r"(<br\s*/?>)", value, flags=re.IGNORECASE)
+    return "".join("<br/>" if re.fullmatch(r"<br\s*/?>", part, re.IGNORECASE)
+                   else _html_escape(html.unescape(part)) for part in parts)
+
+
+def _paginate_rows(row_heights, first_cap, later_cap, tail_h):
+    """Pack rows in order and reserve only the last row when the tail needs space."""
+    chunks, heights = [[]], [0.0]
+    for i, height in enumerate(row_heights):
+        cap = first_cap if len(chunks) == 1 else later_cap
+        if heights[-1] + height > cap:
+            chunks.append([])
+            heights.append(0.0)
+        chunks[-1].append(i)
+        heights[-1] += height
+    cap = first_cap if len(chunks) == 1 else later_cap
+    if heights[-1] + tail_h > cap:
+        if len(chunks[-1]) > 1 and row_heights[chunks[-1][-1]] + tail_h <= later_cap:
+            chunks.append([chunks[-1].pop()])
+            return chunks, False
+        return chunks, True
+    return chunks, False
 
 def _text_width(value: object, style: ParagraphStyle) -> float:
     return stringWidth(str(value or ""), style.fontName, style.fontSize)
@@ -1335,7 +1375,7 @@ def _build_logo_block(company_data: dict, color_principal, width: float, name_st
         return logo
 
     fallback_name = company_data["name"].upper() or "INKORA"
-    return Paragraph(_html_escape(fallback_name), name_style)
+    return Paragraph(_paragraph_text(fallback_name), name_style)
 
 
 def _build_observation_paragraphs(document_data, tenant, base_style: ParagraphStyle) -> list:
@@ -1359,7 +1399,7 @@ def _build_observation_paragraphs(document_data, tenant, base_style: ParagraphSt
             textColor=note_color,
             fontName="Helvetica-Bold" if note_line.get("bold") else "Helvetica",
         )
-        footer_notes.append(Paragraph(note_line["text"].replace("\n", "<br/>"), note_style))
+        footer_notes.append(Paragraph(_paragraph_text(note_line["text"]), note_style))
     return footer_notes
 
 
@@ -1646,7 +1686,7 @@ def _build_quote_pdf_buffer(document_data, tenant: models.Tenant):
             textColor=note_color,
             fontName="Helvetica-Bold" if note_line.get("bold") else "Helvetica",
         )
-        footer_elements.append(Paragraph(note_line["text"].replace("\n", "<br/>"), note_style))
+        footer_elements.append(Paragraph(_paragraph_text(note_line["text"]), note_style))
         footer_elements.append(Spacer(1, 5))
 
     if footer_elements:
@@ -1998,7 +2038,7 @@ def create_pdf_buffer(document_data, tenant: models.Tenant, document_type: str):
                 textColor=note_color,
                 fontName="Helvetica-Bold" if note_line.get("bold") else "Helvetica",
             )
-            footer_notes.append(Paragraph(note_line["text"].replace("\n", "<br/>"), note_style))
+            footer_notes.append(Paragraph(_paragraph_text(note_line["text"]), note_style))
             footer_notes.append(Spacer(1, 5))
 
         if footer_notes:
@@ -2262,15 +2302,15 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         contact_lines.append(f"Email: {company_data['email']}")
 
     company_rows = [
-        [Paragraph(company_data["name"].upper() or "NOMBRE DEL NEGOCIO", company_name_style)],
+        [Paragraph(_paragraph_text(company_data["name"].upper() or "NOMBRE DEL NEGOCIO"), company_name_style)],
         [""],
         [Paragraph(f"RUC {company_data['ruc']}", body)],
         [""],
-        [Paragraph(company_data["address"].replace("\n", "<br/>"), body_small)],
+        [Paragraph(_paragraph_text(company_data["address"]), body_small)],
     ]
     company_row_heights = [None, 0.4 * cm, None, 0.4 * cm, None]
     if contact_lines:
-        company_rows.extend([[""], [Paragraph("<br/>".join(contact_lines), body_small)]])
+        company_rows.extend([[""], [Paragraph(_paragraph_text("<br/>".join(contact_lines)), body_small)]])
         company_row_heights.extend([0.4 * cm, None])
 
     company_table = Table(
@@ -2308,7 +2348,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
             doc_title_str.replace(" ELECTRONICA", "<br/>ELECTRONICA"),
             document_title_style,
         ),
-        number_paragraph=Paragraph(doc_number_str, document_number_style),
+        number_paragraph=Paragraph(_paragraph_text(doc_number_str), document_number_style),
         footer_paragraph=Paragraph(f"RUC: {company_data['ruc']}", body_bold_center),
         radius=4.5,
         stroke_width=1.5,
@@ -2363,66 +2403,6 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
 
     color_strip = color_principal
     strip_label_style.textColor = color_strip
-    strip = Table(
-        [[
-            Paragraph("Fecha de emisión:", strip_label_style),
-            Paragraph(fecha_emision, strip_value_style),
-            "",
-            Paragraph("Moneda:", strip_label_style),
-            Paragraph(moneda_texto, strip_value_style),
-        ]],
-        colWidths=[
-            ancho_total * 0.19,
-            ancho_total * 0.18,
-            ancho_total * 0.36,
-            ancho_total * 0.12,
-            ancho_total * 0.15,
-        ],
-    )
-    strip.setStyle(
-        TableStyle(
-            [
-                ("LINEABOVE", (0, 0), (-1, -1), 1.6, color_strip),
-                ("LINEBELOW", (0, 0), (-1, -1), 1.6, color_strip),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0.22 * cm),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0.22 * cm),
-                ("ALIGN", (0, 0), (1, 0), "LEFT"),
-                ("ALIGN", (3, 0), (4, 0), "LEFT"),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ]
-        )
-    )
-
-    client_title = "DATOS DEL RECEPTOR" if is_comprobante else "DATOS DEL CLIENTE"
-    client_card = Table(
-        [
-            [Paragraph(client_title, section_title), ""],
-            [Paragraph("<b>Señores:</b>", body_bold), Paragraph(nombre_cliente, body)],
-            [Paragraph(f"<b>{tipo_doc_cliente}:</b>", body_bold), Paragraph(nro_doc_cliente or "-", body)],
-            [Paragraph("<b>Dirección:</b>", body_bold), Paragraph(direccion_cliente, body)],
-        ],
-        colWidths=[ancho_total * 0.12, ancho_total * 0.88],
-    )
-    client_card.setStyle(
-        TableStyle(
-            [
-                ("SPAN", (0, 0), (1, 0)),
-                ("BOX", (0, 0), (-1, -1), 1, color_borde),
-                ("BACKGROUND", (0, 0), (-1, 0), color_suave),
-                ("LEFTPADDING", (0, 0), (-1, -1), 14),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 14),
-                ("TOPPADDING", (0, 0), (-1, -1), MODERN_PDF_DETAIL_VERTICAL_PADDING),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), MODERN_PDF_DETAIL_VERTICAL_PADDING),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LINEBELOW", (0, 0), (-1, 0), 1, color_borde),
-                ("TOPPADDING", (0, 1), (-1, -1), 10),
-                ("BOTTOMPADDING", (0, 1), (-1, -1), 10),
-            ]
-        )
-    )
-
     client_label_style = ParagraphStyle(
         "PdfClientLabel",
         parent=body_bold,
@@ -2457,7 +2437,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
     client_rows = [
         [
             Paragraph("<b>Se&#241;ores:</b>", client_label_style),
-            Paragraph(nombre_cliente, client_value_style),
+            Paragraph(_paragraph_text(nombre_cliente), client_value_style),
             Paragraph("<b>Emisi&#243;n:</b>", client_label_style),
             Paragraph(fecha_emision, client_value_style),
         ],
@@ -2467,13 +2447,13 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
             [
                 [
                     Paragraph(f"<b>{tipo_doc_cliente}:</b>", client_label_style),
-                    Paragraph(nro_doc_cliente or "-", client_value_style),
+                    Paragraph(_paragraph_text(nro_doc_cliente or "-"), client_value_style),
                     Paragraph("<b>Moneda:</b>", client_label_style),
                     Paragraph(moneda_texto, client_value_style),
                 ],
                 [
                     Paragraph("<b>Direcci&#243;n:</b>", client_label_style),
-                    Paragraph(direccion_cliente, client_value_style),
+                    Paragraph(_paragraph_text(direccion_cliente), client_value_style),
                     "",
                     "",
                 ],
@@ -2484,13 +2464,13 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
             [
                 [
                     Paragraph(f"<b>{tipo_doc_cliente}:</b>", client_label_style),
-                    Paragraph(nro_doc_cliente or "-", client_value_style),
+                    Paragraph(_paragraph_text(nro_doc_cliente or "-"), client_value_style),
                     Paragraph("<b>Vencimiento:</b>", client_label_style),
                     Paragraph(fecha_vencimiento, client_value_style),
                 ],
                 [
                     Paragraph("<b>Direcci&#243;n:</b>", client_label_style),
-                    Paragraph(direccion_cliente, client_value_style),
+                    Paragraph(_paragraph_text(direccion_cliente), client_value_style),
                     Paragraph("<b>Moneda:</b>", client_label_style),
                     Paragraph(moneda_texto, client_value_style),
                 ],
@@ -2753,7 +2733,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
             )
         provider = (wallet or {}).get("proveedor") or "billetera digital"
         qr_title = Paragraph(
-            f"Escanea para pagar con {provider}.",
+            _paragraph_text(f"Escanea para pagar con {provider}."),
             footer_title_style,
         )
         qr_lines = []
@@ -2764,7 +2744,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         if wallet and wallet.get("nota"):
             qr_lines.append(wallet["nota"])
         qr_body = Paragraph(
-            "<br/>".join(qr_lines) if qr_lines else "Usa la billetera digital configurada por el emisor.",
+            _paragraph_text("<br/>".join(qr_lines)) if qr_lines else "Usa la billetera digital configurada por el emisor.",
             footer_body_style,
         )
         qr_link = Paragraph("", footer_body_style)
@@ -2774,7 +2754,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
     if is_comprobante:
         qr_right_rows = [[qr_title], [qr_body], [qr_link]]
         if qr_summary_text:
-            qr_right_rows.append([Paragraph(f"Valor resumen: {qr_summary_text}", footer_small_style)])
+            qr_right_rows.append([Paragraph(_paragraph_text(f"Valor resumen: {qr_summary_text}"), footer_small_style)])
         qr_right = Table(
             qr_right_rows,
             colWidths=[ancho_total * 0.58],
@@ -2852,7 +2832,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
 
     footer_contact = _build_footer_contact_text(company_data)
     footer_table = Table(
-        [[Paragraph(bottom_left_text, footer_small_style), Paragraph(footer_contact, footer_small_style)]],
+        [[Paragraph(bottom_left_text, footer_small_style), Paragraph(_paragraph_text(footer_contact), footer_small_style)]],
         colWidths=[ancho_total * 0.62, ancho_total * 0.38],
     )
     footer_table.setStyle(
@@ -2931,8 +2911,8 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         for i, height in enumerate(row_heights):
             if height > later_cap:
                 row = detail_rows[i + 1]
-                max_height = later_cap - 2 * quote_client_layout["detail_vertical_padding"] - 5
-                width = detail_col_widths[3] - 6
+                max_height = max(1.0, later_cap - 2 * quote_client_layout["detail_vertical_padding"] - 5)
+                width = max(1.0, detail_col_widths[3] - 6)
                 source = row[3].text
                 for size in (8.0, 7.5, 7.0, 6.5, 6.2):
                     style = ParagraphStyle("DetailFit", parent=detail_text_style,
@@ -2951,48 +2931,18 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
                     low, high = 0, len(words)
                     while low < high:
                         middle = (low + high + 1) // 2
-                        text = " ".join(words[:middle]) + " \u2026"
+                        text = " ".join(words[:middle]) + " ..."
                         if Paragraph(text, style).wrap(width, 100000)[1] <= max_height:
                             low = middle
                         else:
                             high = middle - 1
-                    candidate = Paragraph(" ".join(words[:low]) + " \u2026", style)
+                    candidate = Paragraph(" ".join(words[:low]) + " ...", style)
                     logging.getLogger(__name__).warning("Descripci\u00f3n de \u00edtem %s truncada para el PDF", i + 1)
                 row[3] = KeepInFrame(width, max_height, [candidate], mode="truncate")
         measured = build_detail_table(detail_rows)
         measured.wrap(ancho_total, 100000)
         row_heights = measured._rowHeights[1:]
-        chunks = [[]]
-        heights = [0]
-        for i, height in enumerate(row_heights):
-            cap = first_cap if len(chunks) == 1 else later_cap
-            if heights[-1] + height > cap:
-                chunks.append([])
-                heights.append(0)
-            chunks[-1].append(i)
-            heights[-1] += height
-        cap = first_cap if len(chunks) == 1 else later_cap
-        tail_separate = False
-        if heights[-1] + tail_h > cap:
-            if len(chunks[-1]) > 1 and row_heights[chunks[-1][-1]] + tail_h <= later_cap:
-                previous = chunks[-1]
-                moved = [previous.pop()]
-                moved_height = row_heights[moved[0]]
-                # Balance the last two pages while keeping the complete tail together.
-                while (len(previous) > 1 and len(moved) < len(previous)
-                       and moved_height + row_heights[previous[-1]] + tail_h <= later_cap):
-                    moved.insert(0, previous.pop())
-                    moved_height += row_heights[moved[0]]
-                chunks.append(moved)
-            else:
-                tail_separate = True
-        if len(chunks) > 1 and not tail_separate and chunks[-1]:
-            previous, last = chunks[-2:]
-            last_height = sum(row_heights[i] for i in last)
-            while (len(previous) > 1 and len(last) < len(previous)
-                   and last_height + row_heights[previous[-1]] + tail_h <= later_cap):
-                last.insert(0, previous.pop())
-                last_height += row_heights[last[0]]
+        chunks, tail_separate = _paginate_rows(row_heights, first_cap, later_cap, tail_h)
         elementos = [header_container, Spacer(1, section_gap), client_card, Spacer(1, section_gap)]
         for index, chunk in enumerate(chunks):
             if index:
