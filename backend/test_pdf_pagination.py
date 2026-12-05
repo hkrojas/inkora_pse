@@ -54,9 +54,82 @@ def test_descripciones_multilinea(n):
     descriptions = ['<br/>'.join(f'LINEA {j} texto' for j in range(1,k+1)) for k in (3,4,5,6)]
     with render(n, descriptions=descriptions) as pdf:
         text = '\n'.join(p.get_text() for p in pdf)
-        assert 'LINEA 3 texto' in text and 'LINEA 6 texto' in text
+        for k in (3, 4, 5, 6):
+            assert text.count(f'LINEA {k} texto') == sum(1 for i in range(n) if (3, 4, 5, 6)[i % 4] >= k)
 
 
 def test_descripcion_patologica():
     with render(1, descriptions=['<br/>'.join(f'LINEA {j} & detalle' for j in range(40))]) as pdf:
         assert len(pdf) >= 1
+
+
+def test_sin_items():
+    with render(0) as pdf:
+        assert len(pdf) == 1
+        assert 'OP. GRAVADAS' in pdf[0].get_text()
+
+
+@pytest.mark.parametrize('lines', [12, 20, 40])
+def test_fila_alta_y_resumen(lines):
+    description = '\n'.join(f'LINEA {j}: Bolsa de papel kraft natural de alta resistencia con impresion offset a todo color en una cara' for j in range(1, lines + 1))
+    with render(1, descriptions=[description]) as pdf:
+        texts = [page.get_text() for page in pdf]
+        assert 'OP. GRAVADAS' in texts[-1]
+        if lines == 12:
+            assert 'IT0001' in texts[0] and 'CONTINUACIÓN' in texts[-1]
+        if lines == 20:
+            assert 'continúa en la página siguiente' in texts[0]
+            assert 'LINEA 20:' in texts[1]
+
+
+def test_geometria_y_pie_cotizacion():
+    with render(40) as pdf:
+        for i, page in enumerate(pdf):
+            number = page.search_for(f'Página {i+1} de {len(pdf)}')[0]
+            assert page.rect.height - number.y1 >= .35 * 72 / 2.54
+            content = [b for b in page.get_text('blocks') if b[4].strip() and 'Página ' not in b[4]]
+            assert max(b[3] for b in content) < number.y0
+            if i:
+                assert page.search_for('CONTINUACIÓN')[0].y1 < page.search_for('DESCRIPCIÓN')[0].y0
+    with render(25, 'quote') as pdf:
+        texts = [page.get_text() for page in pdf]
+        assert all('Condiciones sujetas' not in text for text in texts[:-1])
+        assert 'Condiciones sujetas' in texts[-1]
+
+
+def test_logo_con_y():
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet
+    company = dict(name='PAPELERIA Y GRAFICA & ASOCIADOS', logo_source=None)
+    logo = pdf_generator._build_logo_block(company, colors.blue, 100, getSampleStyleSheet()['Normal'])
+    assert logo.getPlainText() == 'PAPELERIA Y GRAFICA & ASOCIADOS'
+
+
+def test_rendimiento_80_items():
+    from time import perf_counter
+    start = perf_counter()
+    with render(80) as pdf:
+        assert len(pdf) > 1
+    assert perf_counter() - start < 3
+
+
+def test_xml_40_items():
+    from test_pdf_generator import SAMPLE_INVOICE_XML
+    import re
+    row = re.search(r'<cac:InvoiceLine>.*?</cac:InvoiceLine>', SAMPLE_INVOICE_XML, re.S).group()
+    rows = ''.join(row.replace('ITEM-001', f'XML-{i:04d}') for i in range(1, 41))
+    xml = SAMPLE_INVOICE_XML.replace(row, rows)
+    doc = make_document(0)
+    doc.sunat_xml_content = xml
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, make_tenant()).getvalue(), filetype='pdf') as pdf:
+        text = '\n'.join(page.get_text() for page in pdf)
+        assert all(text.count(f'XML-{i:04d}') == 1 for i in range(1, 41))
+
+
+def test_razon_social_y_monto_extensos():
+    doc = make_document(25)
+    doc.items[0].precio_unitario = 123456789.99
+    tenant = make_tenant(business_name='EMPRESA INDUSTRIAL COMERCIAL Y SERVICIOS GENERALES DE IMPRESION GRAFICA DEL PERU SOCIEDAD ANONIMA CERRADA')
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, tenant).getvalue(), filetype='pdf') as pdf:
+        assert 'CONTINUACIÓN' in pdf[1].get_text()
+        assert 'SON:' in pdf[-1].get_text()

@@ -1,4 +1,6 @@
 import io
+import html
+import logging
 import os
 import re
 import traceback
@@ -1012,6 +1014,7 @@ def _build_quote_detail_col_widths(
     """Distribuye columnas del detalle sin cambiar el ancho total de la tabla."""
     headers = ["N°", "CANTIDAD", "CÓDIGO", "DESCRIPCIÓN", "V/U", "P/U", "SUBTOTAL", "TOTAL"]
     padding_allowance = 11
+    lines = lines or [{}]
 
     index_width = max(
         _text_width(headers[0], header_style),
@@ -2888,7 +2891,12 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
     usable_height = A4[1] - doc.topMargin - doc.bottomMargin - 12
     consumed_height = sum(_measure_flowable_height(flowable, ancho_total) for flowable in elementos)
     footer_height = _measure_flowable_height(footer_block, ancho_total)
-    single_page = consumed_height + section_gap + footer_height <= usable_height
+    original_spacer = _resolve_footer_spacer_height(
+        usable_height=usable_height + 12, consumed_height=consumed_height,
+        footer_height=footer_height, is_comprobante=is_comprobante,
+    )
+    single_page = (consumed_height + footer_height + (original_spacer if is_comprobante else 0)
+                   <= usable_height)
     footer_pinned = single_page and _should_pin_footer_to_page_bottom(
         usable_height=usable_height, consumed_height=consumed_height,
         footer_height=footer_height, is_comprobante=is_comprobante,
@@ -2903,10 +2911,7 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
                 footer_block.drawOn(pdf_canvas, built_doc.leftMargin, margin_tb + footer_layout["bottom_gap"])
             build_kwargs["onFirstPage"] = _draw_pinned_footer
         else:
-            remaining_height = _resolve_footer_spacer_height(
-                usable_height=usable_height, consumed_height=consumed_height,
-                footer_height=footer_height, is_comprobante=is_comprobante,
-            )
+            remaining_height = original_spacer
             elementos += [Spacer(1, remaining_height), footer_block]
     else:
         doc.bottomMargin = 0.85 * cm
@@ -2926,9 +2931,34 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         for i, height in enumerate(row_heights):
             if height > later_cap:
                 row = detail_rows[i + 1]
-                row[3] = KeepInFrame(detail_col_widths[3] - 6,
-                                     later_cap - 2 * quote_client_layout["detail_vertical_padding"] - 5,
-                                     [row[3]], mode="shrink")
+                max_height = later_cap - 2 * quote_client_layout["detail_vertical_padding"] - 5
+                width = detail_col_widths[3] - 6
+                source = row[3].text
+                for size in (8.0, 7.5, 7.0, 6.5, 6.2):
+                    style = ParagraphStyle("DetailFit", parent=detail_text_style,
+                                           fontSize=size, leading=size * 1.2)
+                    candidate = Paragraph(source, style)
+                    if candidate.wrap(width, 100000)[1] <= max_height:
+                        break
+                else:
+                    # Preserve explicit breaks, and escape content before truncating.
+                    parts = re.split(r"<br\s*/?>", source, flags=re.IGNORECASE)
+                    words = []
+                    for part in parts:
+                        if words:
+                            words.append("<br/>")
+                        words.extend(_html_escape(word) for word in html.unescape(part).split())
+                    low, high = 0, len(words)
+                    while low < high:
+                        middle = (low + high + 1) // 2
+                        text = " ".join(words[:middle]) + " \u2026"
+                        if Paragraph(text, style).wrap(width, 100000)[1] <= max_height:
+                            low = middle
+                        else:
+                            high = middle - 1
+                    candidate = Paragraph(" ".join(words[:low]) + " \u2026", style)
+                    logging.getLogger(__name__).warning("Descripci\u00f3n de \u00edtem %s truncada para el PDF", i + 1)
+                row[3] = KeepInFrame(width, max_height, [candidate], mode="truncate")
         measured = build_detail_table(detail_rows)
         measured.wrap(ancho_total, 100000)
         row_heights = measured._rowHeights[1:]
@@ -2945,16 +2975,30 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         tail_separate = False
         if heights[-1] + tail_h > cap:
             if len(chunks[-1]) > 1 and row_heights[chunks[-1][-1]] + tail_h <= later_cap:
-                moved = chunks[-1].pop()
-                chunks.append([moved])
+                previous = chunks[-1]
+                moved = [previous.pop()]
+                moved_height = row_heights[moved[0]]
+                # Balance the last two pages while keeping the complete tail together.
+                while (len(previous) > 1 and len(moved) < len(previous)
+                       and moved_height + row_heights[previous[-1]] + tail_h <= later_cap):
+                    moved.insert(0, previous.pop())
+                    moved_height += row_heights[moved[0]]
+                chunks.append(moved)
             else:
                 tail_separate = True
+        if len(chunks) > 1 and not tail_separate and chunks[-1]:
+            previous, last = chunks[-2:]
+            last_height = sum(row_heights[i] for i in last)
+            while (len(previous) > 1 and len(last) < len(previous)
+                   and last_height + row_heights[previous[-1]] + tail_h <= later_cap):
+                last.insert(0, previous.pop())
+                last_height += row_heights[last[0]]
         elementos = [header_container, Spacer(1, section_gap), client_card, Spacer(1, section_gap)]
         for index, chunk in enumerate(chunks):
             if index:
                 elementos.extend([PageBreak(), _build_continuation_header(company_data, doc_title_str, doc_number_str, ancho_total, color_borde), Spacer(1, cont_gap)])
             elif not chunk and len(chunks) > 1:
-                elementos.append(Paragraph("El detalle de ?tems contin?a en la p?gina siguiente.", body_small))
+                elementos.append(Paragraph("El detalle de \u00edtems contin\u00faa en la p\u00e1gina siguiente.", body_small))
             if chunk or len(chunks) == 1:
                 elementos.append(wrap_detail_table([detail_rows[0]] + [detail_rows[i + 1] for i in chunk]))
         if tail_separate:
