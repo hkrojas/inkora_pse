@@ -1332,7 +1332,7 @@ def _build_logo_block(company_data: dict, color_principal, width: float, name_st
         return logo
 
     fallback_name = company_data["name"].upper() or "INKORA"
-    return Paragraph(fallback_name.replace(" Y ", "<br/>"), name_style)
+    return Paragraph(_html_escape(fallback_name), name_style)
 
 
 def _build_observation_paragraphs(document_data, tenant, base_style: ParagraphStyle) -> list:
@@ -2532,58 +2532,6 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         )
     )
     client_card.hAlign = "LEFT"
-
-    detail_rows = [[
-        Paragraph("N°", table_header_style),
-        Paragraph("DESCRIPCIÓN", table_header_style),
-        Paragraph("UNIDAD", table_header_style),
-        Paragraph("CANTIDAD", table_header_style),
-        Paragraph("V. UNITARIO<br/>(S/ sin IGV)", table_header_style),
-        Paragraph("IGV<br/>(18%)", table_header_style),
-        Paragraph("IMPORTE<br/>(S/ con IGV)", table_header_style),
-    ]]
-    for item_data in line_context["lines"]:
-        detail_rows.append(
-            [
-                Paragraph(str(item_data.get("indice") or ""), body_center),
-                Paragraph(item_data["descripcion"], body),
-                Paragraph(_display_unit_code(item_data.get("unidad")), body_center),
-                Paragraph(_format_quantity(item_data["cantidad"]), body_center),
-                Paragraph(_format_money(simbolo, item_data.get("valor_unitario") or 0), body_center),
-                Paragraph(_format_money(simbolo, item_data["igv_item"]), body_center),
-                Paragraph(_format_money(simbolo, item_data["precio_total_item"]), body_center),
-            ]
-        )
-
-    detail_table = Table(
-        detail_rows,
-        colWidths=[
-            ancho_total * 0.065,
-            ancho_total * 0.32,
-            ancho_total * 0.10,
-            ancho_total * 0.115,
-            ancho_total * 0.135,
-            ancho_total * 0.115,
-            ancho_total * 0.15,
-        ],
-        repeatRows=1,
-    )
-    detail_table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), color_principal),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("GRID", (0, 0), (-1, -1), 0.8, color_borde),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("ALIGN", (0, 0), (0, -1), "CENTER"),
-                ("ALIGN", (2, 1), (-1, -1), "CENTER"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ("TOPPADDING", (0, 0), (-1, -1), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-            ]
-        )
-    )
 
     detail_rows = [[
         Paragraph("N°", table_header_style),
