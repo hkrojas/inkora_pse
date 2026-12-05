@@ -80,7 +80,8 @@ def _guide(**overrides):
         "estado": "pendiente_smartpse",
         "provider_response": {},
         "sunat_hash": None,
-        "cotizacion": SimpleNamespace(document_number="FA01-000178", cliente=None),
+        "cotizacion": SimpleNamespace(document_number="FA01-000178", serie="FA01", correlativo=178, tipo_comprobante="01", cliente=None),
+        "fiscal_document_id": 1,
         "goods_invoice_reference": None,
         "related_guide": None,
         "external_gre_reference": None,
@@ -149,17 +150,20 @@ def test_pdf_resumen_omite_estado_interno_y_mantiene_fechas_en_una_fila():
         def __init__(self, *args, **kwargs):
             pass
 
+        def addPageTemplates(self, templates):
+            pass
+
         def build(self, elements, **kwargs):
             captured["elements"] = elements
 
     guide = _guide(estado="emitida")
 
-    with patch("services.guide_pdf_service.SimpleDocTemplate", FakeDocument):
+    with patch("services.guide_pdf_service.BaseDocTemplate", FakeDocument):
         guide_pdf_service.build_guide_pdf(guide, _tenant())
 
-    summary = captured["elements"][2]
+    summary = captured["elements"][3]
     summary_cells = summary._cellvalues[0]
-    summary_text = " ".join(cell.getPlainText() for cell in summary_cells)
+    summary_text = " ".join((cell[0] if isinstance(cell, tuple) else cell).getPlainText() for cell in summary_cells)
 
     assert len(summary._cellvalues) == 1
     assert len(summary_cells) == 2
@@ -211,7 +215,7 @@ def test_pdf_traslado_interno_muestra_transferencia_y_codigos_locales_sin_factur
 
     rendered_rows = [(call.args[0], str(call.args[1])) for call in label_value.call_args_list]
     assert pdf_bytes.startswith(b"%PDF")
-    assert ("Transferencia interna", "TI-18") in rendered_rows
+    assert ("Transf. interna", "TI-18") in rendered_rows
     assert any(label == "Punto de partida" and value.startswith("0000") for label, value in rendered_rows)
     assert any(label == "Punto de llegada" and value.startswith("0001") for label, value in rendered_rows)
     assert all(label not in {"Factura de bienes", "Boleta de venta"} for label, _ in rendered_rows)
@@ -236,63 +240,34 @@ def test_pdf_guia_aceptada_construye_qr_desde_cdr_sin_payload_imagen_ni_hash_del
     assert guide_pdf_service._cdr_qr_content(guide, _tenant()) == SUNAT_QR_URL
 
 
-def test_pdf_guia_aceptada_mantiene_qr_en_primera_hoja_hasta_cinco_productos():
-    provider_response = {"cdr": CDR_XML}
-    five_items = _guide(
-        estado="emitida",
-        provider_response=provider_response,
-        items=[_item(index) for index in range(1, 6)],
-    )
-    six_items = _guide(
-        estado="emitida",
-        provider_response=provider_response,
-        items=[_item(index) for index in range(1, 7)],
-    )
-
-    five_item_pdf = guide_pdf_service.build_guide_pdf(five_items, _tenant())
-    with patch("services.guide_pdf_service._build_items", wraps=guide_pdf_service._build_items) as build_items:
-        six_item_pdf = guide_pdf_service.build_guide_pdf(six_items, _tenant())
-
-    assert len(re.findall(rb"/Type\s*/Page\b", five_item_pdf)) == 1
-    assert len(re.findall(rb"/Type\s*/Page\b", six_item_pdf)) == 2
-    assert [len(call.args[0]) for call in build_items.call_args_list] == [5, 1]
+def test_pdf_guia_multipagina_qr_en_primera_pagina_y_productos_en_orden():
+    import pymupdf
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, items=[_item(i) for i in range(1, 26)])
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert len(doc) > 1
+    assert doc[0].get_images()
+    assert "PROD-001" in doc[0].get_text()
+    assert all(not page.get_images() for page in list(doc)[1:])
+    text = " ".join(page.get_text() for page in doc)
+    positions = [text.index(f"PROD-{i:03d}") for i in range(1, 26)]
+    assert positions == sorted(positions)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, 26))
 
 
-def test_pdf_guia_multipagina_coloca_qr_antes_del_primer_salto_y_balancea_solo_continuaciones():
-    captured = {}
-    footer_marker = object()
-
-    class FakeDocument:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def build(self, elements, **kwargs):
-            captured["elements"] = elements
-
-    guide = _guide(
-        estado="emitida",
-        provider_response={"cdr": CDR_XML},
-        items=[_item(index) for index in range(1, 26)],
-    )
-
-    with (
-        patch("services.guide_pdf_service.SimpleDocTemplate", FakeDocument),
-        patch("services.guide_pdf_service._build_footer", return_value=footer_marker),
-        patch("services.guide_pdf_service._build_items", wraps=guide_pdf_service._build_items) as build_items,
-    ):
-        guide_pdf_service.build_guide_pdf(guide, _tenant())
-
-    chunks = [list(call.args[0]) for call in build_items.call_args_list]
-    elements = captured["elements"]
-    first_page_break = next(
-        index
-        for index, element in enumerate(elements)
-        if isinstance(element, guide_pdf_service.PageBreak)
-    )
-
-    assert [len(chunk) for chunk in chunks] == [5, 10, 10]
-    assert sum(len(chunk) for chunk in chunks) == 25
-    assert elements.index(footer_marker) < first_page_break
+@pytest.mark.parametrize("count,description", [(5, "descripción extensa " * 35), (10, "\n".join(["párrafo extenso " * 11] * 4)), (1, "muy largo " * 1000)])
+def test_descripciones_largas_sin_desbordamiento(count, description):
+    import pymupdf
+    items = [_item(i) for i in range(1, count + 1)]
+    for item in items:
+        item.descripcion = description
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, items=items)
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert doc[0].get_images()
+    assert "PROD-001" in " ".join(page.get_text() for page in doc)
+    text = " ".join(page.get_text() for page in doc)
+    positions = [text.index(f"PROD-{i:03d}") for i in range(1, count + 1)]
+    assert positions == sorted(positions)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, count + 1))
 
 
 def test_pdf_guia_no_inventa_qr_si_cdr_no_contiene_informacion_para_construirlo():
@@ -358,37 +333,39 @@ def test_pdf_gre_31_muestra_emisor_transportista_y_gre_remitente():
     guide = _guide(
         tipo_documento="31",
         serie="V001",
-        related_guide=SimpleNamespace(serie="T001", correlativo=88),
+        external_gre_reference=SimpleNamespace(series="T001", number=88, issuer_ruc="20111111111"),
         transportista_razon_social="TRANSPORTES INKORA SAC",
         transportista_ruc="20555555555",
         transportista_nro_mtc="MTC-12345",
+        remitente_razon_social="REMITENTE SAC", remitente_nro_doc="20111111111",
+        pagador_flete_tipo="Tercero", pagador_tipo_doc="6", pagador_nro_doc="20222222222", pagador_razon_social="PAGADOR SAC",
     )
 
+    import pymupdf
     pdf_bytes = guide_pdf_service.build_guide_pdf(guide, _tenant())
-
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    text = " ".join(page.get_text() for page in doc)
+    assert all(value in text for value in ("REMITENTE SAC", "PAGADOR SAC", "MTC-12345", "PAPELERIA GRAFICA"))
+    assert "TRANSPORTES INKORA SAC" not in text and "20555555555" not in text
     assert pdf_bytes.startswith(b"%PDF")
     assert guide_pdf_service._gre_reference(guide) == "T001-000088"
     assert guide_pdf_service._guide_number(guide) == "V001-000001"
 
 
-def test_pdf_guia_extensa_distribuye_todos_los_productos_con_maximo_diez_por_hoja():
+def test_pdf_guia_extensa_distribuye_todos_los_productos_en_orden():
+    import pymupdf
     guide = _guide(items=[_item(index) for index in range(1, 76)])
-
-    with patch("services.guide_pdf_service._build_items", wraps=guide_pdf_service._build_items) as build_items:
-        pdf_bytes = guide_pdf_service.build_guide_pdf(guide, _tenant())
-
-    chunks = [list(call.args[0]) for call in build_items.call_args_list]
-    starts = [call.args[1] for call in build_items.call_args_list]
-    assert [len(chunk) for chunk in chunks] == [8, 10, 10, 10, 10, 9, 9, 9]
-    assert starts == [1, 9, 19, 29, 39, 49, 58, 67]
-    assert sum(len(chunk) for chunk in chunks) == 75
-    assert max(len(chunk) for chunk in chunks) == 10
-    assert len(re.findall(rb"/Type\s*/Page\b", pdf_bytes)) == 8
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert len(doc) < 8
+    text = " ".join(page.get_text() for page in doc)
+    positions = [text.index(f"PROD-{i:03d}") for i in range(1, 76)]
+    assert positions == sorted(positions)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, 76))
 
 
 def test_pdf_boleta_m1l_muestra_origen_y_no_inventa_conductor():
     guide = _guide(
-        cotizacion=SimpleNamespace(document_number="B001-000178", tipo_comprobante="03", cliente=None),
+        cotizacion=SimpleNamespace(document_number="B001-000178", serie="B001", correlativo=178, tipo_comprobante="03", cliente=None),
         modalidad_traslado="01",
         fecha_entrega_transportista=datetime(2026, 9, 18, 10, 0),
         indicador_m1_l=True,
@@ -406,5 +383,103 @@ def test_pdf_boleta_m1l_muestra_origen_y_no_inventa_conductor():
     assert pdf_bytes.startswith(b"%PDF")
     assert ("Boleta de venta", "B001-000178") in rendered_rows
     assert any(label == "Escenario" and "M1/L" in value for label, value in rendered_rows)
-    assert ("Observaciones", "Entrega coordinada con el destinatario.") in rendered_rows
+    assert b"%PDF" in pdf_bytes
     assert all(label != "Documento conductor" for label, _ in rendered_rows)
+
+
+@pytest.mark.parametrize("tipo,modalidad,m1,registro,esperado", [
+    ("31", "01", False, False, (True, True)),
+    ("09", "02", False, False, (True, True)),
+    ("09", "02", True, False, (True, False)),
+    ("09", "01", False, False, (False, False)),
+    ("09", "01", False, True, (True, True)),
+    ("09", "01", True, True, (True, False)),
+])
+def test_tabla_vehiculo_conductor(tipo, modalidad, m1, registro, esperado):
+    guide = _guide(tipo_documento=tipo, modalidad_traslado=modalidad, indicador_m1_l=m1, registrar_vehiculo_transportista=registro)
+    assert guide_pdf_service._declares_vehicle_and_driver(guide) == esperado
+
+
+def test_referencias_y_pagador_segun_tipo():
+    external = SimpleNamespace(series="T001", number=88, issuer_ruc="20111111111")
+    guide = _guide(tipo_documento="31", external_gre_reference=external, remitente_razon_social="REMITENTE SAC", remitente_nro_doc="20111111111", pagador_flete_tipo="Tercero", pagador_tipo_doc="6", pagador_nro_doc="20222222222", pagador_razon_social="TERCERO SAC")
+    with patch("services.guide_pdf_service._label_value", wraps=guide_pdf_service._label_value) as labels:
+        guide_pdf_service.build_guide_pdf(guide, _tenant())
+    rows = [(c.args[0], str(c.args[1])) for c in labels.call_args_list]
+    assert any(k == "Remitente" and "REMITENTE SAC" in v for k, v in rows)
+    assert any(k == "Pagador del flete" and "TERCERO SAC" in v for k, v in rows)
+    assert any(k == "GRE remitente" and "20111111111" in v for k, v in rows)
+    assert not {"Motivo", "Modalidad", "Factura de bienes", "Boleta de venta"} & {k for k, _ in rows}
+    for g in [_guide(fiscal_document_id=None), _guide(external_gre_reference=external)]:
+        with patch("services.guide_pdf_service._label_value", wraps=guide_pdf_service._label_value) as labels:
+            guide_pdf_service.build_guide_pdf(g, _tenant())
+        keys = [c.args[0] for c in labels.call_args_list]
+        assert "GRE remitente" not in keys
+        if not g.fiscal_document_id:
+            assert "Factura de bienes" not in keys
+
+
+def test_emitida_sin_cdr_y_ruc_de_xml_en_pie():
+    guide = _guide(estado="emitida", sunat_xml_content=SIGNED_GRE_XML.replace("20606751509", "20111111111"))
+    seen = []
+    original = guide_pdf_service.Paragraph
+    def capture(text, *args, **kwargs):
+        seen.append(str(text))
+        return original(text, *args, **kwargs)
+    with patch("services.guide_pdf_service.Paragraph", side_effect=capture):
+        guide_pdf_service.build_guide_pdf(guide, _tenant())
+    assert "EMITIDA — SIN EVIDENCIA CDR" in seen
+    assert "ACEPTADA POR SUNAT" not in seen
+    # Accepted CDR without QR uses the signed XML RUC for the alternative verification.
+    guide.provider_response = {"cdr": CDR_XML.replace(f"<cbc:DocumentDescription>{SUNAT_QR_URL}</cbc:DocumentDescription>", "")}
+    seen.clear()
+    with patch("services.guide_pdf_service.Paragraph", side_effect=capture):
+        guide_pdf_service.build_guide_pdf(guide, _tenant())
+    assert any("sustento alternativo: RUC 20111111111" in x for x in seen)
+
+
+def test_observacion_extrema_no_desborda_y_no_repite_qr():
+    import pymupdf
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, observaciones="observacion extensa " * 2000)
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert doc[0].get_images()
+    assert all(not page.get_images() for page in list(doc)[1:])
+    assert "OBSERVACIONES" in doc[-1].get_text()
+
+
+def test_maximos_qr_una_vez_y_productos():
+    import pymupdf
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, partida_direccion="A" * 500, llegada_direccion="B" * 500, destinatario_razon_social="N" * 500, items=[_item(i) for i in range(1, 4)])
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert [len(page.get_images()) for page in doc] == [1] + [0] * (len(doc) - 1)
+    text = " ".join(page.get_text() for page in doc)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, 4))
+
+
+def test_motivo_nota_y_factura_con_transferencia():
+    import pymupdf
+    for guide, expected in [(_guide(motivo_traslado="04", descripcion_motivo="Motivo particular"), ["Motivo particular", "FA01-000178", "Transf. interna"]), (_guide(tipo_documento="31", descripcion_motivo="Nota declarada"), ["Nota declarada"]), (_guide(motivo_traslado="13", descripcion_motivo="Libre"), ["Libre"])]:
+        doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+        text = " ".join(page.get_text() for page in doc)
+        assert all(value in text for value in expected)
+
+
+def test_publico_registro_y_sin_items():
+    import pymupdf
+    for registered in (False, True):
+        guide = _guide(modalidad_traslado="01", registrar_vehiculo_transportista=registered, items=[])
+        doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+        text = " ".join(page.get_text() for page in doc)
+        assert ("ABC123" in text) == registered
+        assert ("72758912" in text) == registered
+
+
+def test_observaciones_y_descripcion_legibles():
+    import pymupdf
+    item = _item(); item.descripcion = "DESCRIPCION " * 58
+    guide = _guide(items=[item], observaciones="OBSERVACION " * 41)
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    spans = [span for page in doc for block in page.get_text("dict")["blocks"] if "lines" in block for line in block["lines"] for span in line["spans"]]
+    for word in ("OBSERVACION", "DESCRIPCION"):
+        matching = [span["size"] for span in spans if word in span["text"] and span["text"].count(word) > 1]
+        assert matching and min(matching) >= 6

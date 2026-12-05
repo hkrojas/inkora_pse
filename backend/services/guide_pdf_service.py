@@ -13,9 +13,11 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm, inch
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     Image,
-    KeepInFrame,
+    BaseDocTemplate, Frame, PageTemplate, NextPageTemplate, Flowable,
+    KeepInFrame, CondPageBreak,
     PageBreak,
     Paragraph,
     SimpleDocTemplate,
@@ -40,7 +42,7 @@ _STATUS_META = {
 
 def _text(value, fallback="-") -> str:
     rendered = str(value or "").strip()
-    return escape(rendered) if rendered else fallback
+    return escape(rendered).replace("\n", "<br/>") if rendered else fallback
 
 
 def _format_date(value) -> str:
@@ -135,10 +137,10 @@ def _source_document_label(guide) -> str:
 
 
 def _transport_scenario(guide) -> str:
-    if getattr(guide, "indicador_m1_l", False):
-        return "Vehículo M1/L - no requiere conductor"
     if guide.tipo_documento == "31":
         return "GRE del transportista"
+    if getattr(guide, "indicador_m1_l", False):
+        return "Vehículo M1/L - no requiere conductor"
     if guide.modalidad_traslado == "01" and getattr(guide, "registrar_vehiculo_transportista", False):
         return "Público - vehículo y conductor registrados por acuerdo"
     if guide.modalidad_traslado == "01":
@@ -147,32 +149,45 @@ def _transport_scenario(guide) -> str:
 
 
 def _gre_reference(guide) -> str | None:
-    return _reference_number(getattr(guide, "related_guide", None)) or _reference_number(
-        getattr(guide, "external_gre_reference", None)
-    )
+    if guide.tipo_documento != "31":
+        return None
+    return _reference_number(getattr(guide, "external_gre_reference", None))
 
 
-def _recipient(guide) -> tuple[str, str, str]:
-    client = getattr(guide, "cliente", None)
-    if client is None:
-        client = getattr(getattr(guide, "cotizacion", None), "cliente", None)
-    name = (
-        getattr(guide, "destinatario_razon_social", None)
-        or getattr(guide, "cliente_nombre", None)
-        or getattr(client, "razon_social", None)
-        or getattr(client, "nombre", None)
-        or "Destinatario no consignado"
-    )
-    document = (
-        getattr(guide, "destinatario_nro_doc", None)
-        or getattr(guide, "cliente_documento", None)
-        or getattr(client, "numero_documento", None)
-        or "-"
-    )
-    # The destination of a GRE is a fiscal/logistics fact. A later customer master-data
-    # update must not replace it in the printable representation.
+def _declares_vehicle_and_driver(guide):
+    if guide.tipo_documento == "31":
+        return True, True
+    if getattr(guide, "indicador_m1_l", False):
+        return True, False
+    if guide.modalidad_traslado == "01":
+        registered = bool(getattr(guide, "registrar_vehiculo_transportista", False))
+        return registered, registered
+    return True, True
+
+
+def _document_label(kind, number):
+    return f"{pdf_generator.obtener_etiqueta_tipo_doc(kind)} {number}" if number else "-"
+
+
+def _recipient(guide, tenant=None) -> tuple[str, str, str]:
+    client = getattr(guide, "cliente", None) or getattr(getattr(guide, "cotizacion", None), "cliente", None)
+    if getattr(guide, "destinatario_nro_doc", None):
+        name = getattr(guide, "destinatario_razon_social", None) or "-"
+        number = guide.destinatario_nro_doc
+        kind = getattr(guide, "destinatario_tipo_doc", None) or "6"
+    elif client:
+        name = getattr(client, "razon_social", None) or "-"
+        number = getattr(client, "numero_documento", None) or "-"
+        kind = str(getattr(client, "tipo_documento", None) or "1").strip().upper()
+        kind = {"RUC": "6", "DNI": "1", "CE": "4", "CARNET DE EXTRANJERIA": "4", "PASAPORTE": "7", "PAS": "7"}.get(kind, kind)
+    elif getattr(guide, "motivo_traslado", None) == "04" and tenant:
+        name = getattr(tenant, "business_name", None) or "-"
+        number = getattr(tenant, "business_ruc", None) or "-"
+        kind = "6"
+    else:
+        name, number, kind = "Destinatario no consignado", "-", "1"
     address = getattr(guide, "llegada_direccion", None) or getattr(client, "direccion", None) or "-"
-    return str(name), str(document), str(address)
+    return str(name), _document_label(kind, number), str(address)
 
 
 def _cdr_details(guide) -> dict:
@@ -231,35 +246,163 @@ def _qr_image(content: str) -> Image:
     return Image(buffer, width=1.45 * inch, height=1.45 * inch)
 
 
-def _card(title: str, rows: list[list], width: float, styles: dict, palette: dict) -> Table:
-    data = [[Paragraph(escape(title), styles["section"]), ""]] + rows
-    table = Table(data, colWidths=[width * 0.24, width * 0.76], repeatRows=1)
-    table.setStyle(
-        TableStyle(
-            [
-                ("SPAN", (0, 0), (1, 0)),
-                ("BACKGROUND", (0, 0), (-1, 0), palette["soft"]),
-                ("LINEBELOW", (0, 0), (-1, 0), 1, palette["border"]),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 12),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
-                ("TOPPADDING", (0, 0), (-1, 0), 4.5),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), 4.5),
-                ("TOPPADDING", (0, 1), (-1, -1), 1.5),
-                ("BOTTOMPADDING", (0, 1), (-1, -1), 1.5),
-            ]
-        )
-    )
-    rounded = pdf_generator._AutoRoundedContainerBox(
-        child=table,
-        width=width,
-        stroke_color=palette["border"],
-        radius=4.5,
-        stroke_width=1,
-        padding=0,
-    )
-    rounded.hAlign = "LEFT"
-    return rounded
+class _TopRoundedBox(Flowable):
+    def __init__(self, child, width, border, height=None):
+        super().__init__()
+        self.child, self.width, self.border, self.fixed_height = child, width, border, height
+
+    def wrap(self, avail_width, avail_height):
+        _, height = self.child.wrap(self.width, avail_height)
+        self.height = max(height, self.fixed_height or 0)
+        return self.width, self.height
+
+    def draw(self):
+        self.canv.saveState()
+        path = self.canv.beginPath()
+        path.roundRect(0, 0, self.width, self.height, 4.5)
+        self.canv.clipPath(path, stroke=0, fill=0)
+        self.child.drawOn(self.canv, 0, self.height - self.child._height)
+        self.canv.restoreState()
+        self.canv.saveState()
+        self.canv.setStrokeColor(self.border)
+        self.canv.roundRect(0, 0, self.width, self.height, 4.5, stroke=1, fill=0)
+        self.canv.restoreState()
+
+
+def _card(title: str, rows: list[list], width: float, styles: dict, palette: dict):
+    data = [[Paragraph(escape(title), styles["section"]), ""]]
+    spans = [("SPAN", (0, 0), (1, 0))]
+    for row in rows:
+        label = row[0].getPlainText().rstrip(":") if hasattr(row[0], "getPlainText") else ""
+        if title == "OBSERVACIONES":
+            data.append(row)
+            spans.append(("SPAN", (0, len(data)-1), (1, len(data)-1)))
+        elif label in {"Razón social", "Remitente"}:
+            data.append([Paragraph(f"<b>{row[1].text}</b>", styles["body"]), ""])
+            spans.append(("SPAN", (0, len(data)-1), (1, len(data)-1)))
+        else:
+            data.append(row)
+    table = Table(data, colWidths=[width * (0.27 if width > 400 else 0.36), width * (0.73 if width > 400 else 0.64)])
+    table.setStyle(TableStyle(spans + [
+        ("BACKGROUND", (0, 0), (-1, 0), palette["soft"]),
+        ("LINEBELOW", (0, 0), (-1, 0), 1, palette["border"]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, 0), 4), ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+        ("TOPPADDING", (0, 1), (-1, -1), 1), ("BOTTOMPADDING", (0, 1), (-1, -1), 1),
+    ]))
+    return _TopRoundedBox(table, width, palette["border"])
+
+
+def _kv_grid(pairs, width, full_width=()):
+    """Compact two label/value pairs, spanning values that need the full line."""
+    rows, spans = [], []
+    pending = None
+    for label, value in pairs:
+        label_text = label.getPlainText().rstrip(":")
+        if label_text in full_width:
+            if pending:
+                rows.append([*pending, "", ""])
+                pending = None
+            rows.append([label, value, "", ""])
+            spans.append(("SPAN", (1, len(rows)-1), (3, len(rows)-1)))
+        elif pending is None:
+            pending = [label, value]
+        else:
+            rows.append([*pending, label, value])
+            pending = None
+    if pending:
+        rows.append([*pending, "", ""])
+    table = Table(rows or [["", "", "", ""]], colWidths=[width * x for x in (.18, .32, .18, .32)])
+    table.setStyle(TableStyle(spans + [("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    return table
+
+
+def _transport_column(rows, width):
+    table = Table(rows or [["", ""]], colWidths=[width * .42, width * .58])
+    table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    return table
+
+
+def _full_rows(rows, width):
+    table = Table(rows, colWidths=[width * .27, width * .73])
+    table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    return table
+
+
+def _transport_card(rows, width, styles, palette):
+    carrier, vehicle, driver = [], [], []
+    for row in rows:
+        name = row[0].getPlainText().rstrip(":")
+        if name in {"Transportista", "RUC transportista", "Registro MTC"}:
+            carrier.append(row)
+        elif name in {"Conductor", "Documento conductor", "Licencia"}:
+            driver.append(row)
+        else:
+            vehicle.append(row)
+    body = []
+    if carrier:
+        body.append([_full_rows(carrier, width - 16)])
+    if vehicle or driver:
+        if driver:
+            half = (width - 16) / 2
+            left = _transport_column(vehicle, half)
+            right = _transport_column(driver, half)
+            columns = Table([[left, right]], colWidths=[half, half])
+            columns.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBEFORE", (1, 0), (1, 0), 1, palette["border"]),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+            body.append([columns])
+        else:
+            body.append([_kv_grid(vehicle, width - 16)])
+    header = Paragraph("TRANSPORTE, VEHÍCULO Y CONDUCTOR", styles["section"])
+    table = Table([[header]] + body, colWidths=[width])
+    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), palette["soft"]),
+        ("LINEBELOW", (0, 0), (0, 0), 1, palette["border"]),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, 0), 4), ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+        ("TOPPADDING", (0, 1), (-1, -1), 2), ("BOTTOMPADDING", (0, 1), (-1, -1), 2)]))
+    return _TopRoundedBox(table, width, palette["border"])
+
+
+def _side_by_side(left, right, width, gap=6):
+    height = max(left.wrap(left.width, 10000)[1], right.wrap(right.width, 10000)[1])
+    left.fixed_height = right.fixed_height = height
+    table = Table([[left, right]], colWidths=[left.width, right.width], hAlign="LEFT")
+    table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    # Separate the cards without changing their measured widths.
+    table._colWidths[0] += gap
+    return table
+
+
+class _NumberedCanvas(Canvas):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved_pages = []
+
+    def showPage(self):
+        self._saved_pages.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        total = len(self._saved_pages)
+        for state in self._saved_pages:
+            self.__dict__.update(state)
+            self.saveState()
+            self.setFillColor(colors.HexColor("#475569"))
+            self.setFont("Helvetica", 7.5)
+            self.drawRightString(A4[0] - 0.7 * cm, 0.5 * cm, f"Página {self._pageNumber} de {total}")
+            self.restoreState()
+            Canvas.showPage(self)
+        Canvas.save(self)
 
 
 def _label_value(label: str, value, styles: dict) -> list:
@@ -277,12 +420,10 @@ def _build_header(guide, tenant, width: float, styles: dict, palette: dict, fisc
     header_col_1 = 8.0 * cm
     header_col_2 = 6.0 * cm
     header_col_3 = width - header_col_1 - header_col_2
-    logo = pdf_generator._build_logo_block(
-        company_data,
-        palette["primary"],
-        header_col_1,
-        styles["logo"],
-    )
+    logo = pdf_generator._load_logo(company_data["logo_source"])
+    has_logo = bool(logo)
+    if not has_logo:
+        logo = Paragraph(_text(company_data.get("name"), "INKORA").upper(), styles["logo"])
     logo_box = KeepInFrame(
         header_col_1 - 0.4 * cm,
         header_height - 18,
@@ -298,7 +439,7 @@ def _build_header(guide, tenant, width: float, styles: dict, palette: dict, fisc
     if company_data.get("email"):
         contact.append(f"Email: {_text(company_data['email'])}")
     company_rows = [
-        [Paragraph(_text(company_data.get("name"), "INKORA").upper(), styles["company"])],
+        [Paragraph(_text(company_data.get("name"), "INKORA").upper(), styles["company"]) if has_logo else ""],
         [""],
         [Paragraph(f"RUC {_text(company_data.get('ruc'))}", styles["body"])],
         [""],
@@ -329,27 +470,19 @@ def _build_header(guide, tenant, width: float, styles: dict, palette: dict, fisc
         vAlign="TOP",
     )
 
-    title = (
-        "GUÍA DE REMISIÓN<br/>REMITENTE ELECTRÓNICA"
-        if guide.tipo_documento == "09"
-        else "GUÍA DE REMISIÓN<br/>TRANSPORTISTA ELECTRÓNICA"
-    )
-    # The guide denomination is longer than the invoice/receipt titles that use
-    # this box. Keep it on the two intentional lines without changing the shared
-    # document-box geometry used by the other fiscal PDFs.
+    title = "GUÍA DE REMISIÓN<br/>ELECTRÓNICA"
     title_style = ParagraphStyle(
         f"GuideDocumentTitle{guide.tipo_documento or '09'}",
-        parent=styles["document_title"],
-        fontSize=9.4 if guide.tipo_documento == "09" else 7.7,
-        leading=11.0 if guide.tipo_documento == "09" else 9.2,
+        parent=styles["document_title"], fontSize=11.2, leading=13.4,
     )
+    subtitle = "REMITENTE" if guide.tipo_documento == "09" else "TRANSPORTISTA"
     document_box = pdf_generator._RoundedDocumentBox(
         width=4.9 * cm,
         height=3.45 * cm,
-        stroke_color=palette["primary"],
+        stroke_color=palette["line"],
         title_paragraph=Paragraph(title, title_style),
         number_paragraph=Paragraph(_guide_number(guide), styles["document_number"]),
-        footer_paragraph=Paragraph(f"RUC: {_text(company_data.get('ruc'))}", styles["document_footer"]),
+        footer_paragraph=Paragraph(f"{subtitle}<br/>RUC: {_text(company_data.get('ruc'))}", styles["document_footer"]),
         radius=4.5,
         stroke_width=1.5,
         band_fill=palette["primary"],
@@ -394,10 +527,10 @@ def _build_header(guide, tenant, width: float, styles: dict, palette: dict, fisc
     return container
 
 
-def _build_items(items, start_index: int, width: float, styles: dict, palette: dict):
+def _build_items(items, start_index: int, width: float, styles: dict, palette: dict, max_description_height=300):
     rows = [[
         Paragraph("N°", styles["table_header"]),
-        Paragraph("CANTIDAD", styles["table_header"]),
+        Paragraph("CANT.", styles["table_header"]),
         Paragraph("UNIDAD", styles["table_header"]),
         Paragraph("CÓDIGO", styles["table_header"]),
         Paragraph("DESCRIPCIÓN", styles["table_header"]),
@@ -407,17 +540,17 @@ def _build_items(items, start_index: int, width: float, styles: dict, palette: d
             [
                 Paragraph(str(index), styles["center"]),
                 Paragraph(_format_quantity(item.cantidad), styles["center"]),
-                Paragraph(_text(item.unidad_medida, "UND"), styles["center"]),
-                Paragraph(_text(getattr(item, "codigo_producto", None)), styles["center"]),
-                Paragraph(_text(item.descripcion), styles["body"]),
+                Paragraph(_text(pdf_generator._display_unit_code(item.unidad_medida)), styles["center"]),
+                Paragraph(_text(getattr(item, "codigo_producto", None) or f"ITEM-{index:03d}"), styles["center"]),
+                KeepInFrame(width * 0.64 - 12, max_description_height, [Paragraph(_text(item.descripcion), styles["body"])], mode="shrink", hAlign="LEFT", vAlign="TOP"),
             ]
         )
-    table = Table(rows, colWidths=[width * 0.055, width * 0.12, width * 0.11, width * 0.15, width * 0.565], repeatRows=1)
+    table = Table(rows, colWidths=[width * 0.05, width * 0.09, width * 0.08, width * 0.14, width * 0.64], repeatRows=1)
     table.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), palette["primary"]),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("TEXTCOLOR", (0, 0), (-1, 0), palette.get("band_text", colors.white)),
                 ("INNERGRID", (0, 0), (-1, -1), 0.8, palette["border"]),
                 ("LINEBELOW", (0, 0), (-1, 0), 0.8, palette["border"]),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -495,31 +628,17 @@ def _build_continuation_header(
     return container
 
 
-def _paginate_item_rows(
-    items,
-    *,
-    single_page_capacity: int,
-    first_page_capacity: int = 8,
-    continuation_capacity: int = 10,
-) -> list[list]:
-    """Fill page one, then balance continuation rows without exceeding the cap."""
-    rows = list(items or [])
-    total = len(rows)
-    if total <= single_page_capacity:
-        return [rows]
-
-    first_size = min(first_page_capacity, total)
-    pages = [rows[:first_size]]
-    cursor = first_size
-    remaining = total - first_size
-    continuation_pages = (
-        remaining + continuation_capacity - 1
-    ) // continuation_capacity
-    for pages_left in range(continuation_pages, 0, -1):
-        page_size = (remaining + pages_left - 1) // pages_left
-        pages.append(rows[cursor : cursor + page_size])
-        cursor += page_size
-        remaining -= page_size
+def _paginate_item_rows(items, *, heights, first_capacity, continuation_capacity):
+    """Greedily pack measured rows; preserve order and put at least one on page one."""
+    pages = [[]]
+    used = 0
+    for item, height in zip(items, heights):
+        capacity = first_capacity if len(pages) == 1 else continuation_capacity
+        if pages[-1] and used + height > capacity:
+            pages.append([])
+            used = 0
+        pages[-1].append(item)
+        used += height
     return pages
 
 
@@ -529,16 +648,19 @@ def _build_footer(guide, tenant, width: float, styles: dict, palette: dict):
     )
     cdr_details = _cdr_details(guide)
     qr_content = _cdr_qr_content(guide, tenant)
+    issuer_ruc = _fiscal_identity(guide).get("issuer_ruc") or getattr(tenant, "business_ruc", None)
+    if str(guide.estado or "").lower() == "emitida" and not cdr_details["accepted"]:
+        status_label = "EMITIDA — SIN EVIDENCIA CDR"
     if qr_content:
         right = [
             Paragraph(f"Representación impresa de la GRE {escape(guide.tipo_documento or '09')}.", styles["footer_title"]),
             Paragraph("Documento electrónico aceptado por SUNAT.", styles["body"]),
             Paragraph(
-                f"Verificación: RUC {_text(getattr(tenant, 'business_ruc', None))} · "
+                f"Verificación: RUC {_text(issuer_ruc)} · "
                 f"GRE {_text(_guide_number(guide))}",
                 styles["body"],
             ),
-            Paragraph("Consulta disponible en SUNAT Virtual", styles["link"]),
+            Paragraph("Consulta disponible en www.sunat.gob.pe", styles["link"]),
         ]
         if getattr(guide, "sunat_hash", None):
             right.append(Paragraph(f"Hash: {_text(guide.sunat_hash)}", styles["small"]))
@@ -551,7 +673,7 @@ def _build_footer(guide, tenant, width: float, styles: dict, palette: dict):
         if str(guide.estado or "").lower() == "emitida" and cdr_details["accepted"]:
             message = (
                 "Documento electrónico aceptado por SUNAT. No se pudo obtener información QR válida "
-                f"del CDR; sustento alternativo: RUC {_text(getattr(tenant, 'business_ruc', None))}, "
+                f"del CDR; sustento alternativo: RUC {_text(issuer_ruc)}, "
                 f"serie y número {_text(_guide_number(guide))}."
             )
         else:
@@ -571,8 +693,8 @@ def _build_footer(guide, tenant, width: float, styles: dict, palette: dict):
     footer.setStyle(
         TableStyle(
             [
-                ("LINEABOVE", (0, 0), (-1, -1), 1.5, palette["primary"]),
-                ("LINEBELOW", (0, 0), (-1, -1), 1.5, palette["primary"]),
+                ("LINEABOVE", (0, 0), (-1, -1), 1.5, palette["line"]),
+                ("LINEBELOW", (0, 0), (-1, -1), 1.5, palette["line"]),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 12),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 12),
@@ -629,14 +751,23 @@ def _build_footer(guide, tenant, width: float, styles: dict, palette: dict):
 def build_guide_pdf(guide, tenant) -> bytes:
     output = BytesIO()
     margin_lr = 0.7 * cm
-    margin_tb = 0.42 * cm
+    margin_tb = 0.6 * cm
     width = A4[0] - (margin_lr * 2)
     try:
         primary = colors.HexColor(getattr(tenant, "primary_color", None) or "#2563EB")
     except Exception:
         primary = colors.HexColor("#2563EB")
+    luminance = 0.2126 * primary.red + 0.7152 * primary.green + 0.0722 * primary.blue
+    ink = colors.HexColor("#1F2937") if luminance > 0.6 else primary
+    band_text = colors.HexColor("#1F2937") if luminance > 0.6 else colors.white
+    status_color = colors.HexColor({"pendiente": "#B45309", "pendiente_smartpse": "#B45309",
+        "emitida": "#15803D" if _cdr_details(guide)["accepted"] else "#B45309",
+        "rechazada": "#B91C1C", "cancelada": "#475569", "cancelado": "#475569",
+        "cancelled": "#475569"}.get(str(guide.estado or "").lower(), "#475569"))
     palette = {
         "primary": primary,
+        "line": ink,
+        "band_text": band_text,
         "border": colors.HexColor("#C9D4E5"),
         "text": colors.HexColor("#1F2937"),
         "soft": colors.HexColor("#F8FAFF"),
@@ -649,58 +780,76 @@ def build_guide_pdf(guide, tenant) -> bytes:
         "small_right": ParagraphStyle("GuideSmallRight", parent=base, fontName="Helvetica", fontSize=8.0, leading=9.4, alignment=TA_RIGHT, textColor=palette["text"]),
         "label": ParagraphStyle("GuideLabel", parent=base, fontName="Helvetica-Bold", fontSize=8.4, leading=10.0, textColor=palette["text"]),
         "center": ParagraphStyle("GuideCenter", parent=base, fontName="Helvetica", fontSize=8.2, leading=10, alignment=TA_CENTER, textColor=palette["text"]),
-        "section": ParagraphStyle("GuideSection", parent=base, fontName="Helvetica-Bold", fontSize=10.7, leading=12.8, textColor=primary),
+        "section": ParagraphStyle("GuideSection", parent=base, fontName="Helvetica-Bold", fontSize=10.7, leading=12.8, textColor=ink),
         "company": ParagraphStyle("GuideCompany", parent=base, fontName="Helvetica-Bold", fontSize=11.4, leading=13.2, textColor=palette["text"]),
-        "logo": ParagraphStyle("GuideLogo", parent=base, fontName="Helvetica-Bold", fontSize=15, leading=18, alignment=TA_CENTER, textColor=primary),
-        "document_title": ParagraphStyle("GuideDocumentTitle", parent=base, fontName="Helvetica-Bold", fontSize=11.2, leading=13.2, alignment=TA_CENTER, textColor=primary),
-        "document_number": ParagraphStyle("GuideDocumentNumber", parent=base, fontName="Helvetica-Bold", fontSize=15.5, leading=18, alignment=TA_CENTER, textColor=colors.white),
+        "logo": ParagraphStyle("GuideLogo", parent=base, fontName="Helvetica-Bold", fontSize=15, leading=18, alignment=TA_CENTER, textColor=ink),
+        "document_title": ParagraphStyle("GuideDocumentTitle", parent=base, fontName="Helvetica-Bold", fontSize=11.2, leading=13.2, alignment=TA_CENTER, textColor=ink),
+        "document_number": ParagraphStyle("GuideDocumentNumber", parent=base, fontName="Helvetica-Bold", fontSize=15.5, leading=18, alignment=TA_CENTER, textColor=band_text),
         "document_footer": ParagraphStyle("GuideDocumentFooter", parent=base, fontName="Helvetica-Bold", fontSize=9.0, leading=10.8, alignment=TA_CENTER, textColor=palette["text"]),
-        "table_header": ParagraphStyle("GuideTableHeader", parent=base, fontName="Helvetica-Bold", fontSize=7.45, leading=8.91, alignment=TA_CENTER, textColor=colors.white),
-        "footer_title": ParagraphStyle("GuideFooterTitle", parent=base, fontName="Helvetica-Bold", fontSize=10.5, leading=14, textColor=primary),
-        "link": ParagraphStyle("GuideLink", parent=base, fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=primary),
-        "status": ParagraphStyle("GuideStatus", parent=base, fontName="Helvetica-Bold", fontSize=9.0, leading=11, alignment=TA_CENTER, textColor=primary),
+        "table_header": ParagraphStyle("GuideTableHeader", parent=base, fontName="Helvetica-Bold", fontSize=7.45, leading=8.91, alignment=TA_CENTER, textColor=band_text),
+        "footer_title": ParagraphStyle("GuideFooterTitle", parent=base, fontName="Helvetica-Bold", fontSize=10.5, leading=14, textColor=ink),
+        "link": ParagraphStyle("GuideLink", parent=base, fontName="Helvetica-Bold", fontSize=9, leading=11, textColor=ink),
+        "status": ParagraphStyle("GuideStatus", parent=base, fontName="Helvetica-Bold", fontSize=9.0, leading=11, alignment=TA_CENTER, textColor=status_color),
         "summary": ParagraphStyle("GuideSummary", parent=base, fontName="Helvetica", fontSize=8.7, leading=10.2, textColor=palette["text"]),
         "summary_right": ParagraphStyle("GuideSummaryRight", parent=base, fontName="Helvetica", fontSize=8.7, leading=10.2, alignment=TA_RIGHT, textColor=palette["text"]),
-        "continuation_number": ParagraphStyle("GuideContinuationNumber", parent=base, fontName="Helvetica", fontSize=8.5, leading=14, alignment=TA_RIGHT, textColor=primary),
+        "continuation_number": ParagraphStyle("GuideContinuationNumber", parent=base, fontName="Helvetica", fontSize=8.5, leading=14, alignment=TA_RIGHT, textColor=ink),
     }
 
-    document = SimpleDocTemplate(
-        output,
-        pagesize=A4,
-        leftMargin=margin_lr,
-        rightMargin=margin_lr,
-        topMargin=margin_tb,
-        bottomMargin=0.58 * cm,
-        title=f"GRE {_guide_number(guide)}",
-    )
-    _, watermark = _STATUS_META.get(
-        str(guide.estado or "").lower(), (str(guide.estado or "SIN ESTADO").upper(), None)
-    )
+    fiscal_identity = _fiscal_identity(guide)
+    footer = _build_footer(guide, tenant, width, styles, palette)
+    footer_height = footer.wrap(width, A4[1])[1]
+    bottom = 0.6 * cm
+    footer_bottom = bottom + 10
+    first_bottom = footer_bottom + footer_height + 8
+    document = BaseDocTemplate(output, pagesize=A4, leftMargin=margin_lr, rightMargin=margin_lr,
+        topMargin=margin_tb, bottomMargin=bottom, title=f"GRE {_guide_number(guide)}",
+        author=str(fiscal_identity.get("issuer_name") or getattr(tenant, "business_name", "") or "Inkora"),
+        subject="Guia de Remision Electronica", creator="Inkora")
+    _, watermark = _STATUS_META.get(str(guide.estado or "").lower(), ("", None))
 
     def draw_page(canvas, doc):
         canvas.saveState()
         if watermark:
-            canvas.setFillColor(colors.Color(0.45, 0.45, 0.45, alpha=0.12))
+            canvas.setFillColor(colors.Color(0.45, 0.45, 0.45, alpha=0.07))
             canvas.setFont("Helvetica-Bold", 34)
             canvas.translate(A4[0] / 2, A4[1] / 2)
             canvas.rotate(32)
             canvas.drawCentredString(0, 0, watermark)
-            canvas.rotate(-32)
-            canvas.translate(-A4[0] / 2, -A4[1] / 2)
-        canvas.setFillColor(colors.HexColor("#64748B"))
-        canvas.setFont("Helvetica", 7)
-        canvas.drawRightString(A4[0] - margin_lr, 0.42 * cm, f"Página {doc.page}")
         canvas.restoreState()
 
-    fiscal_identity = _fiscal_identity(guide)
-    recipient_name, recipient_document, recipient_address = _recipient(guide)
+    def draw_first(canvas, doc):
+        draw_page(canvas, doc)
+        if canvas.getPageNumber() == 1:
+            footer.drawOn(canvas, margin_lr, footer_bottom)
+
+    first_frame = Frame(margin_lr, first_bottom, width, A4[1] - margin_tb - first_bottom,
+                        leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+    continuation_header = _build_continuation_header(guide, tenant, width, styles, palette, fiscal_identity)
+    continuation_height = continuation_header.wrap(width, A4[1])[1] + 10
+    def draw_later(canvas, doc):
+        draw_page(canvas, doc)
+        continuation_header.drawOn(canvas, margin_lr, A4[1] - margin_tb - continuation_height + 10)
+
+    later_frame = Frame(margin_lr, bottom, width, A4[1] - margin_tb - bottom - continuation_height,
+                        leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+    document.addPageTemplates([PageTemplate(id="first", frames=[first_frame], onPage=draw_first),
+                               PageTemplate(id="later", frames=[later_frame], onPage=draw_later)])
+
+    recipient_name, recipient_document, recipient_address = _recipient(guide, tenant)
     gre_reference = _gre_reference(guide)
     modality = "Transporte público" if guide.modalidad_traslado == "01" else "Transporte privado"
     motive_labels = {
-        "01": "Venta",
+        "01": "Venta", "02": "Compra", "03": "Venta con entrega a terceros",
         "04": "Traslado entre establecimientos de la misma empresa",
+        "05": "Consignación", "06": "Devolución", "07": "Recojo de bienes transformados",
+        "08": "Importación", "09": "Exportación", "13": "Otros no comprendidos en ningún código del presente catálogo",
+        "14": "Venta sujeta a confirmación del comprador", "17": "Traslado de bienes para transformación",
+        "18": "Traslado por emisor itinerante de comprobantes de pago", "19": "Traslado de mercancía extranjera",
     }
     motive = motive_labels.get(guide.motivo_traslado) or guide.descripcion_motivo or guide.motivo_traslado or "-"
+    description = (getattr(guide, "descripcion_motivo", None) or "").strip()
+    if guide.tipo_documento == "09" and description and description.casefold() != str(motive).casefold():
+        motive = description if guide.motivo_traslado == "13" else f"{motive} ? {description}"
     issue_date = fiscal_identity.get("issue_date") or guide.fecha_emision
     issue_time = fiscal_identity.get("issue_time") or guide.fecha_emision
 
@@ -724,8 +873,8 @@ def build_guide_pdf(guide, tenant) -> bytes:
     summary.setStyle(
         TableStyle(
             [
-                ("LINEABOVE", (0, 0), (-1, -1), 1.6, colors.HexColor("#1747C8")),
-                ("LINEBELOW", (0, 0), (-1, -1), 1.6, colors.HexColor("#1747C8")),
+                ("LINEABOVE", (0, 0), (-1, -1), 1.6, ink),
+                ("LINEBELOW", (0, 0), (-1, -1), 1.6, ink),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 4),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 4),
@@ -738,140 +887,156 @@ def build_guide_pdf(guide, tenant) -> bytes:
     recipient_rows = [
         _label_value("Razón social", recipient_name, styles),
         _label_value("Documento", recipient_document, styles),
-        _label_value("Dirección", recipient_address, styles),
     ]
-    if guide.motivo_traslado == "04":
-        recipient_rows.append(_label_value("Transferencia interna", getattr(guide, "internal_order_number", None) or "-", styles))
-    else:
-        recipient_rows.append(_label_value(_source_document_label(guide), _invoice_reference(guide), styles))
-    if gre_reference:
-        recipient_rows.append(_label_value("GRE remitente relacionada", gre_reference, styles))
+    if guide.tipo_documento == "31":
+        recipient_rows.extend([
+            _label_value("Remitente", getattr(guide, "remitente_razon_social", None), styles),
+            _label_value("Doc. remitente", _document_label(getattr(guide, "remitente_tipo_doc", None) or "6", getattr(guide, "remitente_nro_doc", None)), styles),
+        ])
+        if gre_reference:
+            external = guide.external_gre_reference
+            recipient_rows.append(_label_value("GRE remitente", f"{gre_reference} · RUC {getattr(external, 'issuer_ruc', None) or '-'}", styles))
+    elif guide.motivo_traslado == "04":
+        recipient_rows.append(_label_value("Transf. interna", getattr(guide, "internal_order_number", None) or "-", styles))
+    if guide.tipo_documento == "09" and getattr(guide, "fiscal_document_id", None):
+        invoice = getattr(guide, "cotizacion", None)
+        if invoice and getattr(invoice, "serie", None) and getattr(invoice, "correlativo", None):
+            recipient_rows.append(_label_value(_source_document_label(guide), f"{invoice.serie}-{str(invoice.correlativo).zfill(6)}", styles))
 
-    transfer_rows = [
-        _label_value("Motivo", motive, styles),
-        _label_value("Modalidad", modality, styles),
-        _label_value("Peso bruto", f"{_format_quantity(guide.peso_bruto_total)} {_text(guide.unidad_medida_peso, 'KGM')}", styles),
-        _label_value("Número de bultos", getattr(guide, "numero_bultos", None), styles),
+    transfer_rows = []
+    if guide.tipo_documento == "09":
+        transfer_rows.extend([_label_value("Motivo", motive, styles), _label_value("Modalidad", modality, styles)])
+    else:
+        payer = getattr(guide, "pagador_flete_tipo", None) or "Remitente"
+        if payer == "Tercero":
+            payer += " · " + _document_label(getattr(guide, "pagador_tipo_doc", None), getattr(guide, "pagador_nro_doc", None)) + " · " + (getattr(guide, "pagador_razon_social", None) or "-")
+        transfer_rows.append(_label_value("Pagador del flete", payer, styles))
+        transfer_rows.append(_label_value("Nota", getattr(guide, "descripcion_motivo", None) or "GUIA DE REMISION", styles))
+    unit = "kg" if (guide.unidad_medida_peso or "KGM") == "KGM" else pdf_generator._display_unit_code(guide.unidad_medida_peso)
+    transfer_rows.extend([
+        _label_value("Peso bruto", f"{_format_quantity(guide.peso_bruto_total)} {unit}", styles),
+        _label_value("Bultos", getattr(guide, "numero_bultos", None), styles),
         _label_value("Escenario", _transport_scenario(guide), styles),
-    ]
-    if guide.modalidad_traslado == "01" and getattr(guide, "fecha_entrega_transportista", None):
-        transfer_rows.append(_label_value("Entrega al transportista", _format_date(guide.fecha_entrega_transportista), styles))
-    if getattr(guide, "observaciones", None):
-        transfer_rows.append(_label_value("Observaciones", guide.observaciones, styles))
+    ])
+    if guide.tipo_documento == "09" and guide.modalidad_traslado == "01":
+        transfer_rows.append(_label_value("Entrega transp.", _format_date(getattr(guide, "fecha_entrega_transportista", None) or guide.fecha_traslado), styles))
+    for label, field in [("Sustento de peso", "sustento_peso")]:
+        if getattr(guide, field, None):
+            transfer_rows.append(_label_value(label, getattr(guide, field), styles))
+    if getattr(guide, "ind_transbordo", False):
+        transfer_rows.append(_label_value("Transbordo", "Sí", styles))
+    issuer_ruc = fiscal_identity.get("issuer_ruc") or getattr(tenant, "business_ruc", None)
+    arrival_client = getattr(guide, "cliente", None) or getattr(getattr(guide, "cotizacion", None), "cliente", None)
+    recipient_ruc = getattr(guide, "destinatario_nro_doc", None) or getattr(arrival_client, "numero_documento", None)
+    arrival_code = getattr(guide, "llegada_codigo_local", None) or ("0000" if guide.motivo_traslado == "04" or recipient_ruc == issuer_ruc else "")
     route_rows = [
-        _label_value(
-            "Punto de partida",
-            f"{getattr(guide, 'partida_codigo_local', None) or ''} · {guide.partida_ubigeo or ''} {guide.partida_direccion or ''}".strip(" ·"),
-            styles,
-        ),
-        _label_value(
-            "Punto de llegada",
-            f"{getattr(guide, 'llegada_codigo_local', None) or ''} · {guide.llegada_ubigeo or ''} {guide.llegada_direccion or ''}".strip(" ·"),
-            styles,
-        ),
+        _label_value("Punto de partida", f"{getattr(guide, 'partida_codigo_local', None) or '0000'} · {guide.partida_ubigeo or ''} {guide.partida_direccion or ''}".strip(" ·"), styles),
+        _label_value("Punto de llegada", f"{arrival_code} · {guide.llegada_ubigeo or ''} {guide.llegada_direccion or ''}".strip(" ·"), styles),
     ]
-    if getattr(guide, "num_contenedor", None):
-        route_rows.append(_label_value("Contenedor", guide.num_contenedor, styles))
-    if getattr(guide, "cod_puerto", None):
-        route_rows.append(_label_value("Puerto", guide.cod_puerto, styles))
+    for label, field in [("Contenedor", "num_contenedor"), ("Puerto", "cod_puerto")]:
+        if getattr(guide, field, None):
+            route_rows.append(_label_value(label, getattr(guide, field), styles))
 
     transport_rows = []
-    if (guide.modalidad_traslado == "01" and not getattr(guide, "indicador_m1_l", False)) or guide.tipo_documento == "31":
-        transport_rows.extend(
-            [
-                _label_value("Transportista", getattr(guide, "transportista_razon_social", None) or getattr(tenant, "business_name", None), styles),
-                _label_value("RUC transportista", getattr(guide, "transportista_ruc", None) or (getattr(tenant, "business_ruc", None) if guide.tipo_documento == "31" else None), styles),
-                _label_value("Registro MTC", getattr(guide, "transportista_nro_mtc", None), styles),
-            ]
-        )
-    if getattr(guide, "vehiculo_placa", None):
+    if guide.tipo_documento == "31" or (guide.modalidad_traslado == "01" and not getattr(guide, "indicador_m1_l", False)):
+        carrier_name = (fiscal_identity.get("issuer_name") or getattr(tenant, "business_name", None)) if guide.tipo_documento == "31" else getattr(guide, "transportista_razon_social", None)
+        carrier_ruc = issuer_ruc if guide.tipo_documento == "31" else getattr(guide, "transportista_ruc", None)
+        transport_rows.extend([_label_value("Transportista", carrier_name, styles), _label_value("RUC transportista", carrier_ruc, styles)])
+        if getattr(guide, "transportista_nro_mtc", None):
+            transport_rows.append(_label_value("Registro MTC", guide.transportista_nro_mtc, styles))
+    vehicle, driver = _declares_vehicle_and_driver(guide)
+    if vehicle and getattr(guide, "vehiculo_placa", None):
         transport_rows.append(_label_value("Vehículo", guide.vehiculo_placa, styles))
-    if getattr(guide, "vehiculo_nro_circulacion", None):
-        transport_rows.append(_label_value("Nro. circulación", guide.vehiculo_nro_circulacion, styles))
-    if getattr(guide, "conductor_nro_doc", None):
-        transport_rows.extend(
-            [
-                _label_value("Conductor", " ".join(filter(None, [getattr(guide, "conductor_nombres", None), getattr(guide, "conductor_apellidos", None)])), styles),
-                _label_value("Documento conductor", f"Tipo {getattr(guide, 'conductor_tipo_doc', None) or '1'} - {guide.conductor_nro_doc}", styles),
-                _label_value("Licencia", getattr(guide, "conductor_licencia", None), styles),
-            ]
-        )
-    if getattr(guide, "transportista_acuerdo_confirmado_at", None):
-        transport_rows.append(_label_value("Acuerdo con transportista", "Confirmado y auditado", styles))
+    if vehicle and driver:
+        for label, field in [("Nro. circulación", "vehiculo_nro_circulacion"), ("Nro. autorización", "vehiculo_nro_autorizacion")]:
+            if getattr(guide, field, None):
+                transport_rows.append(_label_value(label, getattr(guide, field), styles))
+        if getattr(guide, "vehiculo_nro_autorizacion", None) and getattr(guide, "vehiculo_cod_emisor", None):
+            transport_rows.append(_label_value("Código emisor", guide.vehiculo_cod_emisor, styles))
+    if driver and getattr(guide, "conductor_nro_doc", None):
+        transport_rows.extend([
+            _label_value("Conductor", " ".join(filter(None, [getattr(guide, "conductor_nombres", None), getattr(guide, "conductor_apellidos", None)])), styles),
+            _label_value("Documento conductor", _document_label(getattr(guide, "conductor_tipo_doc", None) or "1", guide.conductor_nro_doc), styles),
+            _label_value("Licencia", getattr(guide, "conductor_licencia", None), styles),
+        ])
 
-    elements = [
-        _build_header(guide, tenant, width, styles, palette, fiscal_identity),
-        Spacer(1, 7),
-        summary,
-        Spacer(1, 4),
-        _card("DATOS DEL DESTINATARIO Y DOCUMENTOS RELACIONADOS", recipient_rows, width, styles, palette),
-        Spacer(1, 3),
-        _card("DATOS DEL TRASLADO", transfer_rows, width, styles, palette),
-        Spacer(1, 3),
-        _card("RUTA DEL TRASLADO", route_rows, width, styles, palette),
-    ]
+    gap = 6
+    left_width = (width - gap) * 0.54
+    right_width = width - gap - left_width
+    if guide.tipo_documento == "31":
+        sender_rows = [row for row in recipient_rows if row[0].getPlainText().startswith(("Remitente", "Doc. remitente", "GRE remitente"))]
+        recipient_rows = [row for row in recipient_rows if row not in sender_rows]
+        first_cards = _side_by_side(_card("REMITENTE", sender_rows, left_width, styles, palette),
+                                    _card("DESTINATARIO", recipient_rows, right_width, styles, palette), width, gap)
+        transfer_grid = _full_rows(transfer_rows, width - 16)
+        transfer_table = Table([[Paragraph("TRASLADO", styles["section"])], [transfer_grid]], colWidths=[width])
+        transfer_table.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), palette["soft"]),
+            ("LINEBELOW", (0, 0), (0, 0), 1, palette["border"]),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+        extra_transfer = [Spacer(1, 3), _TopRoundedBox(transfer_table, width, palette["border"])]
+    else:
+        first_cards = _side_by_side(_card("DESTINATARIO Y DOCUMENTOS", recipient_rows, left_width, styles, palette),
+                                    _card("TRASLADO", transfer_rows, right_width, styles, palette), width, gap)
+        extra_transfer = []
+    elements = [_build_header(guide, tenant, width, styles, palette, fiscal_identity), Spacer(1, 7), summary,
+                Spacer(1, 4), first_cards, *extra_transfer, Spacer(1, 3),
+                _card("RUTA DEL TRASLADO", route_rows, width, styles, palette)]
     if transport_rows:
-        transport_title = (
-            "VEHÍCULO DEL TRASLADO"
-            if getattr(guide, "indicador_m1_l", False)
-            else "TRANSPORTE, VEHÍCULO Y CONDUCTOR"
-        )
-        elements.extend([Spacer(1, 3), _card(transport_title, transport_rows, width, styles, palette)])
+        elements.extend([Spacer(1, 3), _transport_card(transport_rows, width, styles, palette)])
+
+    # A metadata card must fit even if the schema allows unusually long fields.
+    bounded = []
+    for element in elements:
+        natural_height = element.wrapOn(Canvas(BytesIO()), width, A4[1])[1]
+        if natural_height > first_frame._height:
+            bounded.extend([CondPageBreak(first_frame._height - 1),
+                            KeepInFrame(width, first_frame._height - 1, [element], mode="shrink", hAlign="LEFT")])
+        else:
+            bounded.append(element)
+    elements = bounded
+    heading = Paragraph("BIENES A TRASLADAR", styles["section"])
+    continuation_heading = Paragraph("BIENES A TRASLADAR · CONTINUACIÓN", styles["section"])
+    observations = getattr(guide, "observaciones", None)
+    observation_card = _card("OBSERVACIONES", [[Paragraph(_text(observations), styles["body"]), ""]], width, styles, palette) if observations else None
+    def height(flowable):
+        return flowable.wrapOn(Canvas(BytesIO()), width, A4[1])[1]
+    if observation_card and height(observation_card) > later_frame._height - 8:
+        observation_card = KeepInFrame(width, later_frame._height - 8, [observation_card], mode="shrink", hAlign="LEFT", vAlign="TOP")
+    metadata_height = sum(height(e) for e in elements)
+    table_header_height = height(_build_items([], 1, width, styles, palette))
+    first_capacity = max(1, first_frame._height - metadata_height - height(heading) - table_header_height - 30)
+    later_capacity = later_frame._height - height(continuation_header) - height(continuation_heading) - table_header_height - 30
     all_items = list(getattr(guide, "items", None) or [])
-    # Measurements against the rendered A4 layout establish these capacities:
-    # five rows fit with the accepted-document QR on the complete first page;
-    # without a QR, the complete first-page metadata fits with eight.
-    # Continuation pages carry at most ten rows and are balanced only after the
-    # first page has consumed its full reserved capacity.
-    qr_content = _cdr_qr_content(guide, tenant)
-    first_page_capacity = 5 if qr_content else 8
-    item_pages = _paginate_item_rows(
-        all_items,
-        single_page_capacity=first_page_capacity,
-        first_page_capacity=first_page_capacity,
-    )
-    first_page_items = item_pages[0]
-    elements.extend(
-        [
-            Spacer(1, 4),
-            Paragraph("BIENES A TRASLADAR", styles["section"]),
-            Spacer(1, 3),
-            _build_items(first_page_items, 1, width, styles, palette),
-        ]
-    )
+    # Use the actual goods table to measure every row, including multiline descriptions.
+    max_description_height = max(10, later_capacity - 12)
+    heights = [height(_build_items([item], i, width, styles, palette, max_description_height)) - table_header_height for i, item in enumerate(all_items, 1)]
+    item_pages = _paginate_item_rows(all_items, heights=heights, first_capacity=first_capacity, continuation_capacity=later_capacity)
+    if all_items and heights[0] > first_capacity:
+        if heights[0] >= later_capacity - 15 and first_capacity > 100:
+            max_description_height = first_capacity - 12
+            heights = [height(_build_items([item], i, width, styles, palette, max_description_height)) - table_header_height for i, item in enumerate(all_items, 1)]
+            item_pages = _paginate_item_rows(all_items, heights=heights, first_capacity=first_capacity, continuation_capacity=later_capacity)
+        else:
+            item_pages = [[]] + _paginate_item_rows(all_items, heights=heights, first_capacity=later_capacity, continuation_capacity=later_capacity)
+    if observation_card and all_items:
+        reserve = height(observation_card) + 8
+        row_heights = {id(item): row_height for item, row_height in zip(all_items, heights)}
+        last_capacity = first_capacity if len(item_pages) == 1 else later_capacity
+        while len(item_pages[-1]) > 1 and sum(row_heights[id(item)] for item in item_pages[-1]) + reserve > last_capacity:
+            moved = item_pages[-1].pop()
+            item_pages.append([moved])
+            last_capacity = later_capacity
+    if item_pages[0] or not all_items:
+        elements.extend([Spacer(1, 4), heading, Spacer(1, 3), _build_items(item_pages[0], 1, width, styles, palette, max_description_height)])
     if len(item_pages) > 1:
-        elements.extend(
-            [Spacer(1, 3), Paragraph("Continúa en la página siguiente.", styles["small_right"])]
-        )
-    # The fiscal QR belongs to the first-page representation, even when the
-    # goods table continues. Never defer this evidence to the last page.
-    elements.extend([Spacer(1, 4), _build_footer(guide, tenant, width, styles, palette)])
-
-    next_index = len(first_page_items) + 1
-    continuation_items = item_pages[1:]
-    for page_number, page_items in enumerate(continuation_items, start=1):
-        elements.extend(
-            [
-                PageBreak(),
-                _build_continuation_header(
-                    guide,
-                    tenant,
-                    width,
-                    styles,
-                    palette,
-                    fiscal_identity,
-                ),
-                Spacer(1, 10),
-                Paragraph("BIENES A TRASLADAR — CONTINUACIÓN", styles["section"]),
-                Spacer(1, 4),
-            ]
-        )
-        elements.append(_build_items(page_items, next_index, width, styles, palette))
+        elements.extend([Spacer(1, 3), Paragraph("Continúa en la página siguiente.", styles["small_right"])])
+    next_index = len(item_pages[0]) + 1
+    for page_items in item_pages[1:]:
+        elements.extend([NextPageTemplate("later"), PageBreak(), continuation_heading, Spacer(1, 4), _build_items(page_items, next_index, width, styles, palette, max_description_height)])
         next_index += len(page_items)
-        if page_number < len(continuation_items):
-            elements.extend(
-                [Spacer(1, 3), Paragraph("Continúa en la página siguiente.", styles["small_right"])]
-            )
-
-    document.build(elements, onFirstPage=draw_page, onLaterPages=draw_page)
+    if observation_card:
+        elements.extend([NextPageTemplate("later"), CondPageBreak(height(observation_card) + 4), Spacer(1, 4), observation_card])
+    elements.insert(0, NextPageTemplate("later"))
+    document.build(elements, canvasmaker=_NumberedCanvas)
     return output.getvalue()
