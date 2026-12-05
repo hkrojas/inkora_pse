@@ -150,17 +150,20 @@ def test_pdf_resumen_omite_estado_interno_y_mantiene_fechas_en_una_fila():
         def __init__(self, *args, **kwargs):
             pass
 
+        def addPageTemplates(self, templates):
+            pass
+
         def build(self, elements, **kwargs):
             captured["elements"] = elements
 
     guide = _guide(estado="emitida")
 
-    with patch("services.guide_pdf_service.SimpleDocTemplate", FakeDocument):
+    with patch("services.guide_pdf_service.BaseDocTemplate", FakeDocument):
         guide_pdf_service.build_guide_pdf(guide, _tenant())
 
     summary = captured["elements"][2]
     summary_cells = summary._cellvalues[0]
-    summary_text = " ".join(cell.getPlainText() for cell in summary_cells)
+    summary_text = " ".join((cell[0] if isinstance(cell, tuple) else cell).getPlainText() for cell in summary_cells)
 
     assert len(summary._cellvalues) == 1
     assert len(summary_cells) == 2
@@ -237,63 +240,33 @@ def test_pdf_guia_aceptada_construye_qr_desde_cdr_sin_payload_imagen_ni_hash_del
     assert guide_pdf_service._cdr_qr_content(guide, _tenant()) == SUNAT_QR_URL
 
 
-def test_pdf_guia_aceptada_mantiene_qr_en_primera_hoja_hasta_cinco_productos():
-    provider_response = {"cdr": CDR_XML}
-    five_items = _guide(
-        estado="emitida",
-        provider_response=provider_response,
-        items=[_item(index) for index in range(1, 6)],
-    )
-    six_items = _guide(
-        estado="emitida",
-        provider_response=provider_response,
-        items=[_item(index) for index in range(1, 7)],
-    )
-
-    five_item_pdf = guide_pdf_service.build_guide_pdf(five_items, _tenant())
-    with patch("services.guide_pdf_service._build_items", wraps=guide_pdf_service._build_items) as build_items:
-        six_item_pdf = guide_pdf_service.build_guide_pdf(six_items, _tenant())
-
-    assert len(re.findall(rb"/Type\s*/Page\b", five_item_pdf)) == 1
-    assert len(re.findall(rb"/Type\s*/Page\b", six_item_pdf)) == 2
-    assert [len(call.args[0]) for call in build_items.call_args_list] == [5, 1]
+def test_pdf_guia_multipagina_qr_en_primera_pagina_y_productos_en_orden():
+    import pymupdf
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, items=[_item(i) for i in range(1, 26)])
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert len(doc) > 1
+    assert doc[0].get_images()
+    assert all(not page.get_images() for page in list(doc)[1:])
+    text = " ".join(page.get_text() for page in doc)
+    positions = [text.index(f"PROD-{i:03d}") for i in range(1, 26)]
+    assert positions == sorted(positions)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, 26))
 
 
-def test_pdf_guia_multipagina_coloca_qr_antes_del_primer_salto_y_balancea_solo_continuaciones():
-    captured = {}
-    footer_marker = object()
-
-    class FakeDocument:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def build(self, elements, **kwargs):
-            captured["elements"] = elements
-
-    guide = _guide(
-        estado="emitida",
-        provider_response={"cdr": CDR_XML},
-        items=[_item(index) for index in range(1, 26)],
-    )
-
-    with (
-        patch("services.guide_pdf_service.SimpleDocTemplate", FakeDocument),
-        patch("services.guide_pdf_service._build_footer", return_value=footer_marker),
-        patch("services.guide_pdf_service._build_items", wraps=guide_pdf_service._build_items) as build_items,
-    ):
-        guide_pdf_service.build_guide_pdf(guide, _tenant())
-
-    chunks = [list(call.args[0]) for call in build_items.call_args_list]
-    elements = captured["elements"]
-    first_page_break = next(
-        index
-        for index, element in enumerate(elements)
-        if isinstance(element, guide_pdf_service.PageBreak)
-    )
-
-    assert [len(chunk) for chunk in chunks] == [5, 10, 10]
-    assert sum(len(chunk) for chunk in chunks) == 25
-    assert elements.index(footer_marker) < first_page_break
+@pytest.mark.parametrize("count,description", [(5, "descripción extensa " * 35), (10, "\n".join(["párrafo extenso " * 11] * 4)), (1, "muy largo " * 1000)])
+def test_descripciones_largas_sin_desbordamiento(count, description):
+    import pymupdf
+    items = [_item(i) for i in range(1, count + 1)]
+    for item in items:
+        item.descripcion = description
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, items=items)
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert doc[0].get_images()
+    assert "PROD-001" in doc[0].get_text()
+    text = " ".join(page.get_text() for page in doc)
+    positions = [text.index(f"PROD-{i:03d}") for i in range(1, count + 1)]
+    assert positions == sorted(positions)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, count + 1))
 
 
 def test_pdf_guia_no_inventa_qr_si_cdr_no_contiene_informacion_para_construirlo():
@@ -372,19 +345,15 @@ def test_pdf_gre_31_muestra_emisor_transportista_y_gre_remitente():
     assert guide_pdf_service._guide_number(guide) == "V001-000001"
 
 
-def test_pdf_guia_extensa_distribuye_todos_los_productos_con_maximo_diez_por_hoja():
+def test_pdf_guia_extensa_distribuye_todos_los_productos_en_orden():
+    import pymupdf
     guide = _guide(items=[_item(index) for index in range(1, 76)])
-
-    with patch("services.guide_pdf_service._build_items", wraps=guide_pdf_service._build_items) as build_items:
-        pdf_bytes = guide_pdf_service.build_guide_pdf(guide, _tenant())
-
-    chunks = [list(call.args[0]) for call in build_items.call_args_list]
-    starts = [call.args[1] for call in build_items.call_args_list]
-    assert [len(chunk) for chunk in chunks] == [8, 10, 10, 10, 10, 9, 9, 9]
-    assert starts == [1, 9, 19, 29, 39, 49, 58, 67]
-    assert sum(len(chunk) for chunk in chunks) == 75
-    assert max(len(chunk) for chunk in chunks) == 10
-    assert len(re.findall(rb"/Type\s*/Page\b", pdf_bytes)) == 8
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert len(doc) < 8
+    text = " ".join(page.get_text() for page in doc)
+    positions = [text.index(f"PROD-{i:03d}") for i in range(1, 76)]
+    assert positions == sorted(positions)
+    assert all(text.count(f"PROD-{i:03d}") == 1 for i in range(1, 76))
 
 
 def test_pdf_boleta_m1l_muestra_origen_y_no_inventa_conductor():
@@ -452,7 +421,7 @@ def test_emitida_sin_cdr_y_ruc_de_xml_en_pie():
         return original(text, *args, **kwargs)
     with patch("services.guide_pdf_service.Paragraph", side_effect=capture):
         guide_pdf_service.build_guide_pdf(guide, _tenant())
-    assert "EMITIDA ? SIN EVIDENCIA CDR" in seen
+    assert "EMITIDA — SIN EVIDENCIA CDR" in seen
     assert "ACEPTADA POR SUNAT" not in seen
     # Accepted CDR without QR uses the signed XML RUC for the alternative verification.
     guide.provider_response = {"cdr": CDR_XML.replace(f"<cbc:DocumentDescription>{SUNAT_QR_URL}</cbc:DocumentDescription>", "")}
