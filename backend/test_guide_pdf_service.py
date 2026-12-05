@@ -429,3 +429,12 @@ def test_emitida_sin_cdr_y_ruc_de_xml_en_pie():
     with patch("services.guide_pdf_service.Paragraph", side_effect=capture):
         guide_pdf_service.build_guide_pdf(guide, _tenant())
     assert any("sustento alternativo: RUC 20111111111" in x for x in seen)
+
+
+def test_observacion_extrema_no_desborda_y_no_repite_qr():
+    import pymupdf
+    guide = _guide(estado="emitida", provider_response={"cdr": CDR_XML}, observaciones="observacion extensa " * 2000)
+    doc = pymupdf.open(stream=guide_pdf_service.build_guide_pdf(guide, _tenant()), filetype="pdf")
+    assert doc[0].get_images()
+    assert all(not page.get_images() for page in list(doc)[1:])
+    assert "OBSERVACIONES" in doc[-1].get_text()
