@@ -20,7 +20,7 @@ from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm, inch
 from reportlab.pdfbase.pdfmetrics import stringWidth
-from reportlab.platypus import Flowable, Image, KeepInFrame, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, Image, KeepInFrame, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from services import fiscal_qr_service, fiscal_xml_service, storage_service
 from services.bank_account_validation import build_payment_method_id
@@ -2579,37 +2579,37 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
         symbol=simbolo,
     )
 
-    detail_table = Table(
-        detail_rows,
-        colWidths=detail_col_widths,
-        repeatRows=1,
-    )
-    detail_table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), color_principal),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("INNERGRID", (0, 0), (-1, -1), 0.8, color_borde),
-                ("LINEBELOW", (0, 0), (-1, 0), 0.8, color_borde),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("ALIGN", (0, 0), (2, -1), "CENTER"),
-                ("ALIGN", (4, 0), (-1, -1), "CENTER"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 3),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-                ("TOPPADDING", (0, 0), (-1, -1), quote_client_layout["detail_vertical_padding"]),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), quote_client_layout["detail_vertical_padding"]),
-            ]
+    def build_detail_table(rows):
+        detail_table = Table(rows, colWidths=detail_col_widths, repeatRows=1)
+        detail_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), color_principal),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.8, color_borde),
+                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, color_borde),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("ALIGN", (0, 0), (2, -1), "CENTER"),
+                    ("ALIGN", (4, 0), (-1, -1), "CENTER"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                    ("TOPPADDING", (0, 0), (-1, -1), quote_client_layout["detail_vertical_padding"]),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), quote_client_layout["detail_vertical_padding"]),
+                ]
+            )
         )
-    )
-    detail_table = _AutoRoundedContainerBox(
-        child=detail_table,
-        width=ancho_total,
-        stroke_color=color_borde,
-        radius=4.5,
-        stroke_width=1,
-        padding=0,
-    )
-    detail_table.hAlign = "LEFT"
+
+        return detail_table
+
+    def wrap_detail_table(rows):
+        box = _AutoRoundedContainerBox(
+            child=build_detail_table(rows), width=ancho_total,
+            stroke_color=color_borde, radius=4.5, stroke_width=1, padding=0,
+        )
+        box.hAlign = "LEFT"
+        return box
+
+    detail_table = wrap_detail_table(detail_rows)
 
     totals_label_1 = "<nobr>OP. GRAVADAS:</nobr>"
     totals_label_2 = "<nobr>IGV (18%):</nobr>"
@@ -2895,46 +2895,80 @@ def _build_modern_pdf_buffer(document_data, tenant: models.Tenant, is_comprobant
     )
 
     section_gap = 10 if not is_comprobante else 14
-    elementos = [
-        header_container,
-        Spacer(1, section_gap),
-        client_card,
-        Spacer(1, section_gap),
-        detail_table,
-        Spacer(1, section_gap),
-        totals_row,
-        Spacer(1, section_gap),
-        total_bar,
-    ]
-
-    usable_height = A4[1] - doc.topMargin - doc.bottomMargin
+    elementos = [header_container, Spacer(1, section_gap), client_card,
+                 Spacer(1, section_gap), detail_table, Spacer(1, section_gap),
+                 totals_row, Spacer(1, section_gap), total_bar]
+    usable_height = A4[1] - doc.topMargin - doc.bottomMargin - 12
     consumed_height = sum(_measure_flowable_height(flowable, ancho_total) for flowable in elementos)
     footer_height = _measure_flowable_height(footer_block, ancho_total)
-    footer_pinned = _should_pin_footer_to_page_bottom(
-        usable_height=usable_height,
-        consumed_height=consumed_height,
-        footer_height=footer_height,
-        is_comprobante=is_comprobante,
+    single_page = consumed_height + section_gap + footer_height <= usable_height
+    footer_pinned = single_page and _should_pin_footer_to_page_bottom(
+        usable_height=usable_height, consumed_height=consumed_height,
+        footer_height=footer_height, is_comprobante=is_comprobante,
     )
-
     build_kwargs = {}
-    if footer_pinned:
-        doc.bottomMargin = margin_tb + footer_height + footer_layout["bottom_gap"]
-        doc._calc()
-
-        def _draw_pinned_footer(pdf_canvas, built_doc):
-            footer_block.wrapOn(pdf_canvas, ancho_total, footer_height)
-            footer_block.drawOn(pdf_canvas, built_doc.leftMargin, margin_tb + footer_layout["bottom_gap"])
-
-        build_kwargs["onFirstPage"] = _draw_pinned_footer
+    if single_page:
+        if footer_pinned:
+            doc.bottomMargin = margin_tb + footer_height + footer_layout["bottom_gap"]
+            doc._calc()
+            def _draw_pinned_footer(pdf_canvas, built_doc):
+                footer_block.wrapOn(pdf_canvas, ancho_total, footer_height)
+                footer_block.drawOn(pdf_canvas, built_doc.leftMargin, margin_tb + footer_layout["bottom_gap"])
+            build_kwargs["onFirstPage"] = _draw_pinned_footer
+        else:
+            remaining_height = _resolve_footer_spacer_height(
+                usable_height=usable_height, consumed_height=consumed_height,
+                footer_height=footer_height, is_comprobante=is_comprobante,
+            )
+            elementos += [Spacer(1, remaining_height), footer_block]
     else:
-        remaining_height = _resolve_footer_spacer_height(
-            usable_height=usable_height,
-            consumed_height=consumed_height,
-            footer_height=footer_height,
-            is_comprobante=is_comprobante,
-        )
-        elementos += [Spacer(1, remaining_height), footer_block]
+        doc.bottomMargin = 0.85 * cm
+        doc._calc()
+        frame_height = A4[1] - doc.topMargin - doc.bottomMargin - 12
+        measured = build_detail_table(detail_rows)
+        measured.wrap(ancho_total, 100000)
+        header_h, *row_heights = measured._rowHeights
+        first_cap = frame_height - sum(_measure_flowable_height(x, ancho_total) for x in elementos[:4]) - header_h - 5
+        later_cap = frame_height - header_h - 5
+        tail = [Spacer(1, section_gap), totals_row, Spacer(1, section_gap), total_bar,
+                Spacer(1, section_gap), footer_block]
+        tail_h = sum(_measure_flowable_height(x, ancho_total) for x in tail)
+        # Contain unusually tall descriptions without making the row unplaceable.
+        for i, height in enumerate(row_heights):
+            if height > later_cap:
+                row = detail_rows[i + 1]
+                row[3] = KeepInFrame(detail_col_widths[3] - 6,
+                                     later_cap - 2 * quote_client_layout["detail_vertical_padding"] - 5,
+                                     [row[3]], mode="shrink")
+        measured = build_detail_table(detail_rows)
+        measured.wrap(ancho_total, 100000)
+        row_heights = measured._rowHeights[1:]
+        chunks = [[]]
+        heights = [0]
+        for i, height in enumerate(row_heights):
+            cap = first_cap if len(chunks) == 1 else later_cap
+            if heights[-1] + height > cap:
+                chunks.append([])
+                heights.append(0)
+            chunks[-1].append(i)
+            heights[-1] += height
+        cap = first_cap if len(chunks) == 1 else later_cap
+        tail_separate = False
+        if heights[-1] + tail_h > cap:
+            if len(chunks[-1]) > 1 and row_heights[chunks[-1][-1]] + tail_h <= later_cap:
+                moved = chunks[-1].pop()
+                chunks.append([moved])
+            else:
+                tail_separate = True
+        elementos = [header_container, Spacer(1, section_gap), client_card, Spacer(1, section_gap)]
+        for index, chunk in enumerate(chunks):
+            if index:
+                elementos.append(PageBreak())
+            if chunk or len(chunks) == 1:
+                elementos.append(wrap_detail_table([detail_rows[0]] + [detail_rows[i + 1] for i in chunk]))
+        if tail_separate:
+            elementos.append(PageBreak())
+        elementos.extend(tail)
 
     try:
         doc.build(elementos, **build_kwargs)
