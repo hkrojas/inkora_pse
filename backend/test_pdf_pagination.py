@@ -61,6 +61,7 @@ def test_descripciones_multilinea(n):
 def test_descripcion_patologica():
     with render(1, descriptions=['<br/>'.join(f'LINEA {j} & detalle' for j in range(40))]) as pdf:
         assert len(pdf) >= 1
+        assert "IT0001" in "\n".join(p.get_text() for p in pdf)
 
 
 def test_sin_items():
@@ -75,7 +76,9 @@ def test_fila_alta_y_resumen(lines):
     with render(1, descriptions=[description]) as pdf:
         texts = [page.get_text() for page in pdf]
         assert 'OP. GRAVADAS' in texts[-1]
+        assert 'IT0001' in ''.join(texts)
         if lines == 12:
+            assert [int('IT0001' in text) for text in texts] == [1, 0]
             assert 'IT0001' in texts[0] and 'CONTINUACIÓN' in texts[-1]
         if lines == 20:
             assert 'continúa en la página siguiente' in texts[0]
@@ -113,17 +116,18 @@ def test_rendimiento_80_items():
     assert perf_counter() - start < 3
 
 
-def test_xml_40_items():
+@pytest.mark.parametrize('count', [40, 80])
+def test_xml_40_items(count):
     from test_pdf_generator import SAMPLE_INVOICE_XML
     import re
     row = re.search(r'<cac:InvoiceLine>.*?</cac:InvoiceLine>', SAMPLE_INVOICE_XML, re.S).group()
-    rows = ''.join(row.replace('ITEM-001', f'XML-{i:04d}') for i in range(1, 41))
+    rows = ''.join(row.replace('ITEM-001', f'XML-{i:04d}') for i in range(1, count + 1))
     xml = SAMPLE_INVOICE_XML.replace(row, rows)
     doc = make_document(0)
     doc.sunat_xml_content = xml
     with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, make_tenant()).getvalue(), filetype='pdf') as pdf:
         text = '\n'.join(page.get_text() for page in pdf)
-        assert all(text.count(f'XML-{i:04d}') == 1 for i in range(1, 41))
+        assert all(text.count(f'XML-{i:04d}') == 1 for i in range(1, count + 1))
 
 
 def test_razon_social_y_monto_extensos():
@@ -133,3 +137,65 @@ def test_razon_social_y_monto_extensos():
     with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, tenant).getvalue(), filetype='pdf') as pdf:
         assert 'CONTINUACIÓN' in pdf[1].get_text()
         assert 'SON:' in pdf[-1].get_text()
+
+
+def test_chunk_sintetico_no_equilibra():
+    chunks, separate = pdf_generator._paginate_rows([1] * 10, 5, 5, 1)
+    assert list(map(len, chunks)) == [5, 4, 1]
+    assert not separate
+    chunks, separate = pdf_generator._paginate_rows([1] * 40, 16, 23, 7)
+    assert list(map(len, chunks)) == [16, 23, 1]
+    assert not separate
+    chunks, separate = pdf_generator._paginate_rows([1] * 80, 16, 23, 7)
+    assert list(map(len, chunks)) == [16, 23, 23, 17, 1]
+    assert not separate
+    assert pdf_generator._paginate_rows([], 10, 10, 2) == ([[]], False)
+
+
+def test_texto_usuario_escapado_en_pdf():
+    doc = make_document(1, descriptions=['AT&T Caja <grande> Caja <grande'])
+    doc.cliente.razon_social = 'AT&T'
+    doc.cliente.direccion = 'Caja <grande>'
+    tenant = make_tenant(business_name='PAPELERIA P&G Y ASOCIADOS')
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, tenant).getvalue(), filetype='pdf') as pdf:
+        text = ''.join(p.get_text() for p in pdf)
+        assert text.replace('\n', ' ').count('PAPELERIA P&G Y ASOCIADOS') == 2
+        assert 'AT&T' in text and 'Caja <grande>' in text and 'Caja <grande' in text
+        assert 'AT&T;' not in text
+
+
+def test_xml_entidades_escapadas():
+    from test_pdf_generator import SAMPLE_INVOICE_XML
+    doc = make_document(0)
+    doc.sunat_xml_content = SAMPLE_INVOICE_XML.replace('ITEM XML', 'AT&amp;T Caja &lt;grande&gt;')
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, make_tenant()).getvalue(), filetype='pdf') as pdf:
+        text = ''.join(p.get_text() for p in pdf)
+        assert 'AT&T' in text and 'Caja <grande>' in text
+
+
+def test_truncado_ascii_y_codigo():
+    desc = '\n'.join(f'LINEA {i}: texto largo de descripcion de producto para verificar truncado' for i in range(150))
+    with render(1, descriptions=[desc]) as pdf:
+        text = ''.join(p.get_text() for p in pdf)
+        assert 'IT0001' in text and '...' in text and '\ufffd' not in text
+
+
+def test_nombre_empresa_8000_caracteres():
+    doc = make_document(25)
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, make_tenant(business_name='A' * 8000)).getvalue(), filetype='pdf') as pdf:
+        assert len(pdf) > 1 and 'CONTINUACI\u00d3N' in pdf[1].get_text()
+        assert '...' in pdf[1].get_text()
+
+
+def test_usd_y_descripciones_vacias():
+    doc = make_document(40, descriptions=['', ' ', 'Producto'])
+    doc.moneda = 'USD'
+    with pymupdf.open(stream=pdf_generator.create_comprobante_pdf(doc, make_tenant()).getvalue(), filetype='pdf') as pdf:
+        text = ''.join(p.get_text() for p in pdf)
+        assert all(text.count(f'IT{i:04d}') == 1 for i in range(1, 41))
+        assert 'DOLARES AMERICANOS' in text
+
+
+def test_cotizacion_sin_items():
+    with render(0, 'quote') as pdf:
+        assert len(pdf) == 1 and 'OP. GRAVADAS' in pdf[0].get_text()

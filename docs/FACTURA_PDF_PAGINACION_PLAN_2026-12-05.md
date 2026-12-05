@@ -88,3 +88,10 @@ Rama `fix/factura-pdf-paginacion` desde `main`. Commits pequeños: (1) tests de 
 6. **Cotización:** `_should_pin_footer_to_page_bottom` solo se evalúa si es 1 página y con `usable_height = frame_h` (corrige el bug latente de no descontar los 12pt). Multipágina → `footer_pinned=False`, el pie viaja en el tail de la última página con `Spacer(1, section_gap)`.
 7. **Limpieza acotada en este PR:** eliminar el bloque muerto `detail_rows`/`detail_table` 2497-2547 (y `strip`/`client_card` sobrescritos 2324-2382 si se confirma que no cambian salida). Fix logo: nombre completo con `_html_escape`, sin `.replace(" Y ", "<br/>")`. Funciones legacy (1333-2008) → otro PR.
 8. **Tests adicionales:** 0 ítems; 1 ítem de 12 líneas (tail en p2 con cabecera de continuación) y de 20 líneas (aviso en p1, ítem íntegro en p2); razón social larga + monto en letras de 2 líneas; cotización multipágina con pie solo en la última página; aserciones geométricas PyMuPDF (cabecera de continuación arriba de la tabla sin solape; "Página i de N" debajo del último bloque y ≥0.35cm del borde inferior); descripción de 40 líneas con `<br/>` y `&`.
+
+
+## Decisiones y limitaciones de revisión (5 de diciembre de 2026)
+
+- Se llenan las páginas y se traslada únicamente la última fila cuando hace falta espacio para el resumen. Un ítem de 12 líneas puede ocupar la primera página y dejar el resumen solo en la segunda, con cabecera de continuación; se acepta para mantener el ítem en la primera página.
+- Limitación conocida: una ficha de cliente extremadamente grande puede dividirse automáticamente sin cabecera de continuación. Su corrección queda fuera de este trabajo.
+- El indicador de truncado de descripciones usa tres puntos ASCII. La razón social de continuación se limita a dos líneas.
