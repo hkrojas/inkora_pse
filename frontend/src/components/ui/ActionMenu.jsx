@@ -58,7 +58,7 @@ export default function ActionMenu({ label, children, disabled = false, onOpen, 
     <button ref={trigger} type="button" className="history-action-button history-action-button--neutral"
       disabled={disabled} aria-label={label} aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}>
-      <MoreHorizontal size={15} aria-hidden="true" /><span>{triggerLabel}</span>
+      <MoreHorizontal size={15} aria-hidden="true" />{triggerLabel && <span>{triggerLabel}</span>}
     </button>
     {open && createPortal(<div ref={panel} id={id} role="group" aria-label={label}
       className="ink-action-menu" style={position}

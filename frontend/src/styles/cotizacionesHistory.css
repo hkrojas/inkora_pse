@@ -1,13 +1,3 @@
-.cotizaciones-history-table tbody tr {
-  position: relative;
-  z-index: 0;
-}
-
-.cotizaciones-history-table tbody tr:has(.history-actions-more[open]),
-.cotizaciones-history-table tbody tr:has(.history-actions-mobile[open]) {
-  z-index: 80;
-}
-
 .cotizaciones-page .summary-strip--history {
   position: relative;
   align-items: stretch;
@@ -19,6 +9,122 @@
     radial-gradient(circle at 96% 12%, rgba(132, 204, 22, 0.13) 0, rgba(132, 204, 22, 0.13) 78px, transparent 79px),
     linear-gradient(135deg, var(--color-surface) 0%, #fcfdfb 58%, #f2f9ea 100%);
   box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
+}
+
+/* These two lists respond to their available panel width, including the sidebar. */
+.cotizaciones-history-card { container: quote-history / inline-size; }
+.fiscal-records-card { container: fiscal-records / inline-size; }
+.cotizaciones-history-card, .fiscal-records-card { min-width: 0; }
+.cotizaciones-history-scroll, .fiscal-records-scroll { overflow: hidden; }
+.cotizaciones-page .cotizaciones-history-scroll > .cotizaciones-history-table,
+.cotizaciones-page .fiscal-records-scroll > .fiscal-records-table {
+  width: 100%; min-width: 0; table-layout: fixed;
+}
+.cotizaciones-page .cotizaciones-history-table :is(th, td), .cotizaciones-page .fiscal-records-table :is(th, td) {
+  min-width: 0; padding: 12px; overflow: hidden; white-space: normal;
+}
+.cotizaciones-page .cotizaciones-history-table td::before, .cotizaciones-page .fiscal-records-table td::before { content: none; display: none; }
+.cotizaciones-page .cotizaciones-history-table th.history-identity-cell { width: 136px; }
+.cotizaciones-page .cotizaciones-history-table th.history-customer-cell { width: auto; }
+.cotizaciones-page .cotizaciones-history-table th.history-total-cell { width: 132px; }
+.cotizaciones-page .cotizaciones-history-table th.history-status-cell { width: 160px; }
+.cotizaciones-page .cotizaciones-history-table th.history-actions-cell { width: 156px; }
+.cotizaciones-page .fiscal-records-table th.fiscal-identity-cell { width: 162px; }
+.cotizaciones-page .fiscal-records-table th.fiscal-customer-cell { width: auto; }
+.cotizaciones-page .fiscal-records-table th.fiscal-total-cell { width: 134px; }
+.cotizaciones-page .fiscal-records-table th.fiscal-status-cell { width: 142px; }
+.cotizaciones-page .fiscal-records-table th.fiscal-actions-cell { width: 254px; }
+.history-quote-number {
+  display: inline-flex; align-items: center; min-height: 28px; max-width: 100%;
+  color: var(--color-success-text); font: 750 12px var(--font-mono); text-decoration: none;
+}
+.history-quote-number:hover { text-decoration: underline; text-underline-offset: 3px; }
+.history-quote-number:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; border-radius: 4px; }
+.history-date-value, .fiscal-identity-cell > small, .history-balance {
+  display: block; color: var(--color-text-muted); font-size: 11px; line-height: 16px;
+}
+.history-client-cell { display: grid; gap: 3px; min-width: 0; text-align: left; }
+.history-client-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  overflow-wrap: anywhere; font-size: 12px; font-weight: 750; line-height: 15px;
+  color: var(--color-text); text-transform: uppercase;
+}
+.history-client-cell small { color: var(--color-text-muted); font-size: 11px; line-height: 14px; }
+.history-money { display: block; font: 750 12px/18px var(--font-mono); overflow-wrap: anywhere; color: var(--color-text); }
+.history-state { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.history-document-state, .history-unissued-pill {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px 5px;
+  max-width: 100%; padding: 3px 6px; border-radius: 6px; font-size: 10px; line-height: 14px;
+  background: var(--color-surface-soft); color: var(--color-text-muted); overflow-wrap: anywhere;
+}
+.history-linked-number { font: 750 11px/16px var(--font-mono); overflow-wrap: anywhere; }
+.history-document-state--success { background: var(--color-success-soft); color: var(--color-success-text); }
+.history-document-state--warning { background: var(--color-warning-soft); color: var(--color-warning-text); }
+.history-document-state--danger { background: var(--color-error-bg); color: var(--color-danger-text, var(--color-error)); }
+.history-payment { font-size: 11px; line-height: 16px; font-weight: 750; padding: 1px 5px; border-radius: 4px; }
+.history-payment--pendiente, .history-payment--parcial { color: var(--color-warning-text); background: var(--color-warning-soft); }
+.history-payment--vencido { color: var(--color-danger-text, var(--color-error)); background: var(--color-error-bg); }
+.history-payment--pagado { color: var(--color-text-muted); }
+.history-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.fiscal-record-actions { min-width: 0; }
+.cotizaciones-page .fiscal-records-table .fiscal-actions { min-width: 0; gap: 5px; }
+.cotizaciones-page .fiscal-records-table .fiscal-tracking-badge { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.cotizaciones-page .fiscal-records-table tbody tr:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.history-table-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px; border-top: 1px solid var(--color-border); background: var(--color-surface);
+  color: var(--color-text-muted); font-size: 12px;
+}
+.cotizaciones-history-card .proto-pagination { white-space: nowrap; }
+
+@container quote-history (max-width: 719px) {
+  .cotizaciones-history-scroll { padding: 10px; background: var(--color-surface-soft); }
+  .cotizaciones-page .cotizaciones-history-table, .cotizaciones-page .cotizaciones-history-table tbody { display: block; }
+  .cotizaciones-page .cotizaciones-history-table thead { display: none; }
+  .cotizaciones-page .cotizaciones-history-table tbody { display: grid; gap: 10px; }
+  .cotizaciones-page .cotizaciones-history-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 2px 6px;
+    padding: 8px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface);
+  }
+  .cotizaciones-page .cotizaciones-history-table tbody td {
+    display: block; width: auto; min-width: 0; padding: 0; border: 0; box-shadow: none;
+  }
+  .cotizaciones-page .cotizaciones-history-table .history-identity-cell { grid-area: 1 / 1; position: relative; }
+  .cotizaciones-page .cotizaciones-history-table .history-quote-number { min-height: 44px; padding-bottom: 14px; font-size: 11px; }
+  .cotizaciones-page .cotizaciones-history-table .history-date-value { position: absolute; bottom: 0; left: 0; font-size: 10px; pointer-events: none; }
+  .cotizaciones-page .cotizaciones-history-table .history-total-cell { grid-area: 1 / 2; align-self: center; }
+  .cotizaciones-page .cotizaciones-history-table .history-customer-cell { grid-area: 2 / 1 / auto / -1; }
+  .cotizaciones-page .cotizaciones-history-table .history-status-cell { grid-area: 3 / 1; align-self: center; }
+  .cotizaciones-page .cotizaciones-history-table .history-actions-cell { grid-area: 3 / 2; align-self: center; }
+  .history-row-actions > :is(button, a) { min-height: 44px; padding-inline: 8px; }
+  .history-state { gap: 0; }
+  .history-document-state, .history-unissued-pill { padding: 0 3px; font-size: 9px; line-height: 13px; }
+  .history-state .history-linked-number { font-size: 10px; line-height: 13px; }
+  .history-payment { font-size: 10px; line-height: 13px; }
+  .history-balance { font-size: 10px; }
+}
+
+@container fiscal-records (max-width: 859px) {
+  .fiscal-records-scroll { padding: 10px; background: var(--color-surface-soft); }
+  .cotizaciones-page .fiscal-records-table, .cotizaciones-page .fiscal-records-table tbody { display: block; }
+  .cotizaciones-page .fiscal-records-table thead { display: none; }
+  .cotizaciones-page .fiscal-records-table tbody { display: grid; gap: 10px; }
+  .cotizaciones-page .fiscal-records-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px;
+    padding: 12px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface);
+  }
+  .cotizaciones-page .fiscal-records-table tbody tr.ink-table-row--active { border-color: var(--color-primary); background: var(--color-primary-soft, var(--color-surface)); }
+  .cotizaciones-page .fiscal-records-table tbody td { display: block; width: auto; min-width: 0; padding: 0; border: 0; box-shadow: none; }
+  .cotizaciones-page .fiscal-records-table .fiscal-identity-cell { grid-area: 1 / 1; }
+  .cotizaciones-page .fiscal-records-table .fiscal-status-cell { grid-area: 1 / 2; text-align: right; }
+  .cotizaciones-page .fiscal-records-table .fiscal-customer-cell { grid-area: 2 / 1 / auto / -1; }
+  .cotizaciones-page .fiscal-records-table .fiscal-total-cell { grid-area: 3 / 1 / auto / -1; }
+  .cotizaciones-page .fiscal-records-table .fiscal-actions-cell { grid-area: 4 / 1 / auto / -1; }
+  .cotizaciones-page .fiscal-records-table .fiscal-actions { justify-content: flex-end; }
+}
+@container fiscal-records (max-width: 360px) {
+  .cotizaciones-page .fiscal-records-table .fiscal-actions { gap: 4px; }
+  .cotizaciones-page .fiscal-records-table .fiscal-actions > button { padding-inline: 7px; min-width: 0; }
 }
 
 .cotizaciones-page .summary-strip--history::before {
@@ -128,303 +234,6 @@
   font-weight: 850;
 }
 
-.cotizaciones-history-scroll {
-  overflow: visible;
-}
-
-.cotizaciones-history-table {
-  table-layout: fixed;
-}
-
-.cotizaciones-history-table thead th {
-  padding: 12px 16px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-  background: linear-gradient(180deg, #f8fafc 0%, #f3f6f1 100%);
-  color: #667085;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-}
-
-.cotizaciones-history-table tbody td {
-  padding: 14px 16px;
-}
-
-.cotizaciones-history-table th:nth-child(1),
-.cotizaciones-history-table td:nth-child(1) {
-  width: 8%;
-  min-width: 88px;
-}
-
-.cotizaciones-history-table th:nth-child(2),
-.cotizaciones-history-table td:nth-child(2) {
-  width: 9%;
-}
-
-.cotizaciones-history-table th:nth-child(3),
-.cotizaciones-history-table td:nth-child(3) {
-  width: 20%;
-}
-
-.cotizaciones-history-table th:nth-child(4),
-.cotizaciones-history-table td:nth-child(4) {
-  width: 3.5%;
-}
-
-.cotizaciones-history-table th:nth-child(5),
-.cotizaciones-history-table td:nth-child(5),
-.cotizaciones-history-table th:nth-child(6),
-.cotizaciones-history-table td:nth-child(6) {
-  width: 7%;
-}
-
-.cotizaciones-history-table th:nth-child(7),
-.cotizaciones-history-table td:nth-child(7) {
-  width: 9%;
-}
-
-.cotizaciones-history-table th:nth-child(8),
-.cotizaciones-history-table td:nth-child(8) {
-  width: 15%;
-}
-
-.cotizaciones-history-table th:nth-child(9),
-.cotizaciones-history-table td:nth-child(9) {
-  width: 24.5%;
-}
-
-.cotizaciones-history-table td:nth-child(8) {
-  padding-right: 20px;
-}
-
-.cotizaciones-history-table td:nth-child(9) {
-  padding-left: 10px;
-}
-
-.history-actions-more {
-  z-index: 1;
-}
-
-.history-actions-more[open] {
-  z-index: 90;
-}
-
-.history-actions-more-menu {
-  z-index: 100;
-}
-
-.history-actions-mobile {
-  z-index: 1;
-}
-
-.history-actions-mobile[open] {
-  z-index: 90;
-}
-
-.history-actions-mobile-menu {
-  z-index: 100;
-}
-
-.cotizaciones-history-table .history-actions-desktop {
-  gap: 7px;
-  justify-content: flex-end;
-}
-
-.cotizaciones-history-table .history-action-button {
-  min-height: 32px;
-  padding: 0 10px;
-  font-size: 11px;
-}
-
-.cotizaciones-history-table .history-action-button svg {
-  width: 14px;
-  height: 14px;
-}
-
-.history-date-value,
-.history-quote-number,
-.history-money,
-.history-currency,
-.history-linked-number {
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.history-date-value {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 0 9px;
-  border-radius: 10px;
-  background: var(--color-surface-soft);
-  color: var(--color-text);
-  font-size: 12px;
-  font-weight: 850;
-  letter-spacing: -0.02em;
-}
-
-.history-quote-number {
-  display: inline-flex;
-  color: var(--color-text);
-  font-size: 12px;
-  font-weight: 850;
-  letter-spacing: -0.01em;
-}
-
-.history-client-cell {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.history-client-cell span {
-  color: var(--color-text);
-  font-size: 12px;
-  font-weight: 850;
-  line-height: 1.25;
-  text-transform: uppercase;
-  overflow-wrap: anywhere;
-}
-
-.history-client-cell small {
-  color: var(--color-text-muted);
-  font-size: 11px;
-  line-height: 1.2;
-}
-
-.history-currency {
-  color: var(--color-text-muted);
-  font-size: 12px;
-  font-weight: 850;
-}
-
-.history-money {
-  display: inline-flex;
-  justify-content: flex-end;
-  color: var(--color-text-muted);
-  font-size: 12px;
-  font-weight: 850;
-  letter-spacing: -0.01em;
-}
-
-.history-money--strong {
-  color: var(--color-text);
-}
-
-.history-payment-badge {
-  min-width: 104px;
-  min-height: 32px;
-  justify-content: center;
-  padding: 0 12px;
-  border: 1px solid rgba(180, 83, 9, 0.1);
-  border-radius: 999px;
-  background: linear-gradient(180deg, #fff8ed 0%, #fff0dc 100%);
-  color: #9a4d06;
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), 0 6px 16px rgba(180, 83, 9, 0.06);
-}
-
-.history-linked-doc {
-  display: inline-grid;
-  gap: 7px;
-  align-items: start;
-  min-width: 0;
-  padding: 3px 0;
-}
-
-.history-linked-number {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 8px;
-  background: rgba(132, 204, 22, 0.1);
-  color: #256116;
-  font-size: 11px;
-  font-weight: 900;
-}
-
-.history-sunat-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  min-height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-soft);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-weight: 850;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.history-sunat-pill svg {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 auto;
-}
-
-.history-sunat-pill--success {
-  border-color: rgba(22, 163, 74, 0.18);
-  background: linear-gradient(180deg, rgba(220, 252, 231, 0.92) 0%, rgba(187, 247, 208, 0.66) 100%);
-  color: #166534;
-}
-
-.history-sunat-pill--warning {
-  border-color: rgba(245, 158, 11, 0.2);
-  background: linear-gradient(180deg, #fff7ed 0%, #ffedd5 100%);
-  color: #9a3412;
-}
-
-.history-sunat-pill--danger {
-  border-color: rgba(239, 68, 68, 0.2);
-  background: linear-gradient(180deg, #fff1f2 0%, #ffe4e6 100%);
-  color: #b91c1c;
-}
-
-.history-unissued-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.12);
-  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-weight: 850;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.history-unissued-pill::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #94a3b8;
-}
-
-.history-table-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 14px 20px 18px;
-  border-top: 1px solid var(--color-border);
-  background: linear-gradient(180deg, var(--color-surface) 0%, #fbfcfb 100%);
-  color: var(--color-text-muted);
-  font-size: 12px;
-  font-weight: 750;
-}
-
 .dark .cotizaciones-page .summary-strip--history,
 [data-theme='dark'] .cotizaciones-page .summary-strip--history {
   border-color: rgba(132, 204, 22, 0.22);
@@ -465,8 +274,8 @@
   border-color: rgba(255, 255, 255, 0.12);
 }
 
-.dark .cotizaciones-history-table thead th,
-[data-theme='dark'] .cotizaciones-history-table thead th {
+.dark .cotizaciones-page .cotizaciones-history-table thead th,
+[data-theme='dark'] .cotizaciones-page .cotizaciones-history-table thead th {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.035) 100%);
   color: rgba(255, 255, 255, 0.66);
 }
@@ -530,122 +339,11 @@
 
   .cotizaciones-history-card .proto-pagination {
     flex: 0 0 auto;
-    max-width: 88px;
+    max-width: none;
     min-height: 34px;
     padding: 6px 8px;
-    white-space: normal;
+    white-space: nowrap;
     text-align: right;
   }
 
-  .cotizaciones-history-scroll {
-    padding: 12px;
-    background: var(--color-surface-soft);
-  }
-
-  .cotizaciones-history-table,
-  .cotizaciones-history-table tbody,
-  .cotizaciones-history-table tr,
-  .cotizaciones-history-table td {
-    display: block;
-    width: 100% !important;
-  }
-
-  .cotizaciones-history-table {
-    border-collapse: separate;
-    border-spacing: 0;
-  }
-
-  .cotizaciones-history-table thead {
-    display: none;
-  }
-
-  .cotizaciones-history-table tbody {
-    display: grid;
-    gap: 12px;
-  }
-
-  .cotizaciones-history-table tbody tr {
-    padding: 14px;
-    border: 1px solid var(--color-border);
-    border-radius: 18px;
-    background: var(--color-surface);
-    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.08);
-  }
-
-  .cotizaciones-history-table tbody tr:hover {
-    background: var(--color-surface);
-  }
-
-  .cotizaciones-history-table tbody td {
-    display: grid;
-    grid-template-columns: 92px minmax(0, 1fr);
-    align-items: center;
-    gap: 12px;
-    min-height: 34px;
-    padding: 8px 0;
-    border: 0;
-    text-align: left !important;
-  }
-
-  .cotizaciones-history-table tbody td + td {
-    border-top: 1px solid var(--color-border-subtle, var(--color-border));
-  }
-
-  .cotizaciones-history-table tbody td::before {
-    content: attr(data-label);
-    align-self: center;
-    font-size: 10px;
-    font-weight: 900;
-    line-height: 1.1;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-text-soft);
-  }
-
-  .cotizaciones-history-table td[data-label="Cliente"] > div {
-    min-width: 0;
-  }
-
-  .cotizaciones-history-table td[data-label="Cliente"] span:first-child {
-    font-size: 12px;
-    line-height: 1.25;
-  }
-
-  .cotizaciones-history-table td[data-label="Acciones"] {
-    display: block;
-    padding-top: 12px;
-  }
-
-  .cotizaciones-history-table td[data-label="Acciones"]::before {
-    display: none;
-  }
-
-  .history-actions-mobile {
-    width: 100%;
-  }
-
-  .history-actions-mobile summary {
-    width: 100%;
-  }
-
-  .history-actions-mobile-menu {
-    right: auto;
-    left: 0;
-    width: min(100%, 260px);
-  }
-
-  .history-date-value,
-  .history-money,
-  .history-quote-number {
-    white-space: normal;
-  }
-
-  .history-table-footer {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .history-table-footer .pagination {
-    justify-content: center;
-  }
 }

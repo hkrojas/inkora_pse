@@ -544,20 +544,20 @@
 }
 
 @media (max-width: 768px) {
-  .ink-table thead { display: none; }
-  .ink-table tbody tr {
+  .ink-table:where(:not(.cotizaciones-history-table, .fiscal-records-table)) thead { display: none; }
+  .ink-table:where(:not(.cotizaciones-history-table, .fiscal-records-table)) tbody tr {
     display: block;
     padding: 16px;
     border-bottom: 1px solid var(--color-border);
   }
-  .ink-table tbody td {
+  .ink-table:where(:not(.cotizaciones-history-table, .fiscal-records-table)) tbody td {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 6px 0;
     border: 0;
   }
-  .ink-table tbody td::before {
+  .ink-table:where(:not(.cotizaciones-history-table, .fiscal-records-table)) tbody td::before {
     content: attr(data-label);
     font-size: 10px;
     font-weight: 700;
@@ -569,7 +569,7 @@
     opacity: 1;
     transform: none;
   }
-  .ink-table tbody tr::before { display: none; }
+  .ink-table:where(:not(.cotizaciones-history-table, .fiscal-records-table)) tbody tr::before { display: none; }
 }
 
 .ink-empty {
@@ -19595,315 +19595,6 @@ textarea.input:focus,
   }
 }
 
-/* Cotizaciones micro-interactions */
-
-.fiscal-records-scroll > .fiscal-records-table {
-  min-width: 1040px;
-}
-
-.fiscal-records-table tbody tr:focus-visible {
-  outline: 3px solid rgba(140, 198, 63, 0.32);
-  outline-offset: -3px;
-}
-
-.fiscal-record-actions {
-  min-width: max-content;
-}
-
-@media (max-width: 768px) {
-  .fiscal-records-card {
-    overflow: visible;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .fiscal-records-header {
-    align-items: flex-start;
-    gap: 10px;
-    margin-bottom: 12px;
-    padding: 16px;
-    border: 1px solid var(--color-border);
-    border-radius: 18px;
-    background: var(--color-surface);
-    box-shadow: var(--shadow-soft);
-  }
-
-  .fiscal-records-header .proto-pagination {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
-  .fiscal-records-scroll {
-    overflow: visible;
-  }
-
-  .fiscal-records-scroll > .fiscal-records-table {
-    display: block;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .fiscal-records-table thead {
-    display: none;
-  }
-
-  .fiscal-records-table tbody {
-    display: grid;
-    gap: 12px;
-  }
-
-  .fiscal-records-table tbody tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(112px, auto);
-    gap: 0 16px;
-    width: 100%;
-    min-width: 0;
-    padding: 14px;
-    border: 1px solid var(--color-border);
-    border-radius: 18px;
-    background: var(--color-surface);
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.07);
-  }
-
-  .fiscal-records-table tbody tr:hover {
-    background: var(--color-surface);
-  }
-
-  .fiscal-records-table tbody tr.ink-table-row--active {
-    border-color: rgba(140, 198, 63, 0.58);
-    background: linear-gradient(145deg, rgba(140, 198, 63, 0.08), var(--color-surface) 58%);
-    box-shadow: 0 14px 32px rgba(89, 126, 44, 0.12);
-  }
-
-  .fiscal-records-table tbody td {
-    width: auto;
-    min-width: 0;
-    padding: 9px 0;
-    border: 0;
-    box-shadow: none !important;
-  }
-
-  .fiscal-records-table tbody td::before {
-    flex: 0 0 auto;
-    margin-right: 12px;
-    color: var(--color-text-muted);
-  }
-
-  .fiscal-records-table tbody td:nth-child(1) {
-    grid-column: 1;
-    grid-row: 1;
-    justify-content: flex-start;
-  }
-
-  .fiscal-records-table tbody td:nth-child(1)::before,
-  .fiscal-records-table tbody td:nth-child(9)::before {
-    display: none;
-  }
-
-  .fiscal-records-table tbody td:nth-child(2) {
-    grid-column: 1;
-    grid-row: 2;
-    justify-content: flex-start;
-  }
-
-  .fiscal-records-table tbody td:nth-child(2)::before,
-  .fiscal-records-table tbody td:nth-child(3)::before {
-    display: none;
-  }
-
-  .fiscal-records-table tbody td:nth-child(3) {
-    grid-column: 2;
-    grid-row: 2;
-    justify-content: flex-end;
-    text-align: right;
-  }
-
-  .fiscal-records-table tbody td:nth-child(4) {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    align-items: flex-start;
-    border-top: 1px dashed var(--color-border);
-  }
-
-  .fiscal-records-table tbody td:nth-child(4) > div {
-    min-width: 0;
-    text-align: right;
-  }
-
-  .fiscal-records-table tbody td:nth-child(4) span {
-    overflow-wrap: anywhere;
-  }
-
-  .fiscal-records-table tbody td:nth-child(5) {
-    display: none;
-  }
-
-  .fiscal-records-table tbody td:nth-child(6) {
-    grid-column: 1;
-    grid-row: 4;
-  }
-
-  .fiscal-records-table tbody td:nth-child(7) {
-    grid-column: 2;
-    grid-row: 4;
-  }
-
-  .fiscal-records-table tbody td:nth-child(6),
-  .fiscal-records-table tbody td:nth-child(7) {
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-    gap: 4px;
-    text-align: left;
-  }
-
-  .fiscal-records-table tbody td:nth-child(6)::before,
-  .fiscal-records-table tbody td:nth-child(7)::before {
-    margin: 0;
-  }
-
-  .fiscal-records-table tbody td:nth-child(8) {
-    grid-column: 1 / -1;
-    grid-row: 5;
-    padding: 12px;
-    border-radius: 12px;
-    background: var(--color-surface-soft);
-    font-size: 15px;
-  }
-
-  .fiscal-records-table tbody td:nth-child(9) {
-    grid-column: 2;
-    grid-row: 1;
-    justify-content: flex-end;
-  }
-
-  .fiscal-records-table tbody td:nth-child(10) {
-    grid-column: 1 / -1;
-    grid-row: 6;
-    padding-top: 12px;
-    border-top: 1px solid var(--color-border);
-  }
-
-  .fiscal-records-table tbody td:nth-child(10)::before {
-    display: none;
-  }
-
-  .fiscal-record-actions {
-    width: 100%;
-    min-width: 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-
-  .fiscal-record-actions .row-action-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
-  }
-
-  .fiscal-record-actions .history-actions-divider {
-    display: none;
-  }
-}
-
-.cotizaciones-history-table {
-  table-layout: fixed;
-  width: 100%;
-  min-width: 0;
-}
-
-.cotizaciones-history-card {
-  overflow: visible;
-}
-
-.cotizaciones-history-scroll {
-  overflow: visible;
-}
-
-.cotizaciones-history-scroll > .cotizaciones-history-table {
-  min-width: 0;
-}
-
-.cotizaciones-history-table thead th,
-.cotizaciones-history-table tbody td {
-  padding-left: 14px;
-  padding-right: 14px;
-}
-
-.cotizaciones-history-table tbody tr::before {
-  content: none;
-  display: none;
-}
-
-.cotizaciones-page .ink-table tbody tr::before {
-  content: none;
-  display: none;
-}
-
-.cotizaciones-history-table th:nth-child(1),
-.cotizaciones-history-table td:nth-child(1) {
-  width: 7%;
-}
-
-.cotizaciones-history-table th:nth-child(2),
-.cotizaciones-history-table td:nth-child(2) {
-  width: 10%;
-}
-
-.cotizaciones-history-table th:nth-child(3),
-.cotizaciones-history-table td:nth-child(3) {
-  width: 22%;
-}
-
-.cotizaciones-history-table th:nth-child(4),
-.cotizaciones-history-table td:nth-child(4) {
-  width: 3.5%;
-}
-
-.cotizaciones-history-table th:nth-child(5),
-.cotizaciones-history-table td:nth-child(5),
-.cotizaciones-history-table th:nth-child(6),
-.cotizaciones-history-table td:nth-child(6) {
-  width: 8.5%;
-}
-
-.cotizaciones-history-table th:nth-child(7),
-.cotizaciones-history-table td:nth-child(7) {
-  width: 9%;
-}
-
-.cotizaciones-history-table th:nth-child(8),
-.cotizaciones-history-table td:nth-child(8) {
-  width: 10.5%;
-}
-
-.cotizaciones-history-table th:nth-child(9),
-.cotizaciones-history-table td:nth-child(9) {
-  width: 21%;
-}
-
-.cotizaciones-history-table .ink-td {
-  overflow: visible;
-  min-width: 0;
-}
-
-.cotizaciones-history-table .font-mono-label,
-.cotizaciones-history-table td:nth-child(3) span {
-  overflow-wrap: anywhere;
-}
-
-.history-actions-desktop {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  white-space: nowrap;
-}
-
 .history-actions-divider {
   width: 1px;
   height: 18px;
@@ -19985,57 +19676,6 @@ textarea.input:focus,
   color: var(--color-danger);
 }
 
-.history-actions-more {
-  position: relative;
-}
-
-.history-actions-more summary {
-  list-style: none;
-}
-
-.history-actions-more summary::-webkit-details-marker {
-  display: none;
-}
-
-.history-actions-more-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  z-index: 35;
-  min-width: 192px;
-  padding: 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 14px;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-floating);
-}
-
-.history-actions-mobile {
-  display: none;
-  position: relative;
-}
-
-.history-actions-mobile summary {
-  list-style: none;
-}
-
-.history-actions-mobile summary::-webkit-details-marker {
-  display: none;
-}
-
-.history-actions-mobile-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
-  min-width: 178px;
-  padding: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-floating);
-}
-
 .history-actions-mobile-item {
   width: 100%;
   min-height: 34px;
@@ -20058,26 +19698,6 @@ textarea.input:focus,
 
 .history-actions-mobile-item.is-danger {
   color: var(--color-danger);
-}
-
-@media (max-width: 900px) {
-  .cotizaciones-history-table {
-    table-layout: auto;
-  }
-
-  .cotizaciones-history-table th:nth-child(9),
-  .cotizaciones-history-table td:nth-child(9) {
-    width: auto;
-  }
-
-  .history-actions-desktop {
-    display: none;
-  }
-
-  .history-actions-mobile {
-    display: inline-flex;
-    justify-content: flex-end;
-  }
 }
 
 /* Tab bar */
