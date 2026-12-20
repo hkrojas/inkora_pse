@@ -18,7 +18,7 @@ import Spinner from '../components/ui/Spinner';
 import { SkeletonForm } from '../components/ui/Skeleton';
 import ColorPickerField from '../components/ui/ColorPickerField';
 import EmptyState from '../components/ui/EmptyState';
-import Badge, { statusBadge } from '../components/ui/Badge';
+import Badge from '../components/ui/Badge';
 import Modal from '../components/ui/Modal';
 import Pagination from '../components/ui/Pagination';
 import CustomSelect from '../components/ui/CustomSelect';
@@ -78,11 +78,12 @@ import {
 } from '../lib/utils/sunatCatalogs';
 import { hasCatalogProductOverrides } from '../lib/utils/productCatalogSync';
 import { clienteSnapshotFromForm, syncCatalogProductos, upsertCliente, upsertProductos } from '../lib/utils/upsert';
-import { formatFiscalDate, getFiscalDocumentStatus } from '../lib/utils/documentArtifacts';
+import { formatFiscalDate, getFiscalDocumentStatus, hasFiscalDownload } from '../lib/utils/documentArtifacts';
 import { computeDocumentTotals, computeLine } from '../lib/utils/documents';
 import { isPositiveDecimal, normalizeQuantity, normalizeUnitPrice, sumMoney } from '../lib/utils/ublCalculations';
 import { useAuth } from '../context/AuthContext';
 import { getEmissionOutcome } from '../lib/utils/emissionJobs';
+import { fiscalDocumentId } from '../lib/utils/fiscalDelivery';
 
 // ─── Constantes de dominio ────────────────────────────────────────────────────
 
@@ -252,12 +253,6 @@ function docLabel(tipo) {
   const m = { '01': 'FACTURA', '03': 'BOLETA', '07': 'NC', '08': 'ND', '00': 'COT.' };
   return m[tipo] || tipo;
 }
-
-function docVariant(tipo) {
-  const m = { '01': 'brand', '03': 'info', '07': 'warning', '08': 'warning', '00': 'default' };
-  return m[tipo] || 'default';
-}
-
 function fiscalTone(item) {
   const status = getSunatStatus(item);
   if (!status) return 'neutral';
@@ -992,7 +987,7 @@ function EmitirModal({ cotizacion, onClose, onSuccess }) {
       });
       const outcome = getEmissionOutcome(response, tipo === '01' ? 'Factura' : 'Boleta');
       toast(outcome.message, outcome.toastType);
-      onSuccess();
+      onSuccess(response);
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -1020,7 +1015,7 @@ function EmitirModal({ cotizacion, onClose, onSuccess }) {
       const response = await svc.facturar(cotizacion.id, { tipo_comprobante: tipo });
       const outcome = getEmissionOutcome(response, tipo === '01' ? 'Factura' : 'Boleta');
       toast(outcome.message, outcome.toastType);
-      onSuccess();
+      onSuccess(response);
     } catch (err) {
       toast(err.message || 'No se pudo registrar el ingreso de stock.', 'error');
     } finally {
@@ -2125,7 +2120,7 @@ return (
 export default function CotizacionesPage() {
   const toast = useToast();
   const { confirmAction, showCopyLink } = useInkoraDialog();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialSearch = searchParams.get('q') || '';
   const initialViewParam = searchParams.get('view');
   const initialDesde = searchParams.get('desde') || '';
@@ -2145,6 +2140,7 @@ export default function CotizacionesPage() {
   const [list, setList]         = useState([]);
   const [historyDocumentTotal, setHistoryDocumentTotal] = useState(0);
   const [fiscalDocs, setFiscalDocs] = useState([]);
+  const [linkedFiscalDocuments, setLinkedFiscalDocuments] = useState({});
   const [fiscalDocumentTotal, setFiscalDocumentTotal] = useState(0);
   const [fiscalCounts, setFiscalCounts] = useState({
     all: 0, draft: 0, emitted: 0, pending: 0, rejected: 0, voided: 0,
@@ -2166,6 +2162,7 @@ export default function CotizacionesPage() {
 
   // Fila seleccionada en tab fiscal (para activar toolbar)
   const [selectedFiscal, setSelectedFiscal] = useState(null);
+  const pendingFiscalSelection = useRef(null);
 
   // Modales
   const [nuevoClienteOpen, setNuevoClienteOpen] = useState(false);
@@ -2218,6 +2215,13 @@ export default function CotizacionesPage() {
         setList(quoteItems);
         setHistoryDocumentTotal(Number(quotesResponse?.total ?? quoteItems.length));
         setFiscalDocs(fiscalItems);
+        if (pendingFiscalSelection.current) {
+          const created = fiscalItems.find((item) => String(item.id) === String(pendingFiscalSelection.current));
+          if (created) {
+            setSelectedFiscal(created);
+            pendingFiscalSelection.current = null;
+          }
+        }
         setFiscalDocumentTotal(Number(fiscalResponse?.total ?? fiscalItems.length));
         setFiscalCounts(fiscalResponse?.counts || fallbackCounts);
       })
@@ -2376,10 +2380,15 @@ export default function CotizacionesPage() {
     setRecentClientIds((prev) => (prev.includes(client.id) ? prev : [...prev, client.id]));
   }, []);
 
-  const handleEmitirSuccess = () => {
+  const handleEmitirSuccess = (response) => {
+    pendingFiscalSelection.current = fiscalDocumentId(response || {});
     setEmitirDoc(null);
+    setSelectedFiscal(null);
+    setSearch('');
+    setFilters({ desde: '', hasta: '', tipo: 'all', docReceptor: '', razonSocial: '', serie: '', numero: '', moneda: 'all', formaPago: 'all' });
+    setFiscalPage(1);
+    setSearchParams({ view: 'fiscal' }, { replace: true });
     setView('fiscal');
-    load();
   };
 
   const handleAnularSuccess = () => {
@@ -2409,6 +2418,17 @@ export default function CotizacionesPage() {
       URL.revokeObjectURL(url);
     } catch (err) {
       toast(err.message || 'No se pudo descargar el PDF', 'error');
+    }
+  };
+
+  const loadLinkedFiscalDocument = async (id) => {
+    try {
+      const document = await svc.get(id);
+      if (String(document?.id) === String(id) && document.document_kind === 'fiscal_document') {
+        setLinkedFiscalDocuments((current) => ({ ...current, [id]: document }));
+      }
+    } catch {
+      // Optional download: keep it hidden when artifact availability cannot be checked.
     }
   };
 
@@ -2705,20 +2725,18 @@ export default function CotizacionesPage() {
               <table className="ink-table cotizaciones-history-table">
                 <thead>
                   <tr>
-                    <th className="ink-th">F. Emisión</th>
-                    <th className="ink-th">N° Cotización</th>
-                    <th className="ink-th">Cliente</th>
-                    <th className="ink-th text-center">M.</th>
-                    <th className="ink-th text-right">Total</th>
-                    <th className="ink-th text-right">Saldo</th>
-                    <th className="ink-th">Pago</th>
-                    <th className="ink-th">Comprobante</th>
-                    <th className="ink-th text-right">Acciones</th>
+                    <th className="ink-th history-identity-cell">Cotización</th>
+                    <th className="ink-th history-customer-cell">Cliente</th>
+                    <th className="ink-th history-total-cell text-right">Total</th>
+                    <th className="ink-th history-status-cell">Estado</th>
+                    <th className="ink-th history-actions-cell text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {historyPageItems.map((item) => {
                     const hasLinked = !!item.linked_fiscal_document_number && item.linked_fiscal_document_status !== 'anulada';
+                    const linkedFiscalDocument = fiscalDocs.find((doc) => String(doc.id) === String(item.linked_fiscal_document_id))
+                      || linkedFiscalDocuments[item.linked_fiscal_document_id];
                     const sym = item.moneda === 'USD' ? '$' : 'S/';
                     const linkedSunat = getLinkedSunatStatus(item);
                     const waLink = getWhatsAppLink(item.cliente, item);
@@ -2726,79 +2744,55 @@ export default function CotizacionesPage() {
                     const canDelete = !hasLinked && item.estado !== 'anulada';
                     return (
                       <tr key={item.id} className="ink-tr">
-                        <td className="ink-td history-date-cell" data-label="F. emision">
-                          <span className="history-date-value">
-                            {formatFiscalDate(item.fecha_emision) || '--'}
-                          </span>
+                        <td className="ink-td history-identity-cell">
+                          <Link to={`/cotizaciones/${item.id}`} className="history-quote-number">{getDocumentDisplayNumber(item)}</Link>
+                          <small className="history-date-value">{formatFiscalDate(item.fecha_emision) || '--'}</small>
                         </td>
-                        <td className="ink-td font-mono-label text-xs" data-label="N° cotización">
-                          <span className="history-quote-number">{getDocumentDisplayNumber(item)}</span>
-                        </td>
-                        <td className="ink-td" data-label="Cliente">
+                        <td className="ink-td history-customer-cell">
                           <div className="history-client-cell">
-                            <span>{item.cliente?.razon_social || '--'}</span>
+                            <span className="history-client-name" title={item.cliente?.razon_social}>{item.cliente?.razon_social || '--'}</span>
                             {item.cliente?.numero_documento && <small>{item.cliente.numero_documento}</small>}
                           </div>
                         </td>
-                        <td className="ink-td text-center" data-label="M."><span className="history-currency">{sym}</span></td>
-                        <td className="ink-td text-right" data-label="Total"><span className="history-money history-money--strong">{sym} {fmt(item.total_venta)}</span></td>
-                        <td className="ink-td text-right" data-label="Saldo">
-                          <span className="history-money">{sym} {fmt(item.saldo_pendiente)}</span>
-                        </td>
-                        <td className="ink-td" data-label="Pago">
-                          <Badge variant={statusBadge(item.payment_status)} className="history-payment-badge">
-                            {item.payment_status === 'pendiente' ? 'Por cobrar' : getPaymentStatusLabel(item.payment_status)}
-                          </Badge>
-                        </td>
-                        <td className="ink-td" data-label="Comprobante">
-                          {hasLinked ? (
-                            <div className="history-linked-doc">
-                              <span className="history-linked-number">
-                                {item.linked_fiscal_document_number}
-                              </span>
-                              {linkedSunat && (
-                                <span className={`history-sunat-pill history-sunat-pill--${linkedSunat.variant}`}>
-                                  <linkedSunat.icon className="h-3 w-3" />
-                                  {linkedSunat.label}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="history-unissued-pill">Sin comprobante</span>
+                        <td className="ink-td history-total-cell text-right">
+                          <strong className="history-money">{sym} {fmt(item.total_venta)}</strong>
+                          {Number(item.saldo_pendiente) > 0 && Number(item.saldo_pendiente) < Number(item.total_venta) && (
+                            <small className="history-balance">Saldo {sym} {fmt(item.saldo_pendiente)}</small>
                           )}
                         </td>
-                        <td className="ink-td" data-label="Acciones">
-                          <div className="history-actions-desktop">
-                            <Link
-                              to={`/cotizaciones/${item.id}`}
-                              className="history-action-button history-action-button--brand"
-                              aria-label="Ver detalle de cotizacion"
-                            >
-                              <Eye className="h-4 w-4" />
-                              <span>Ver</span>
-                            </Link>
-                            <button
-                              type="button"
-                              className="history-action-button history-action-button--info"
-                              onClick={() => handleOpenPdf(item)}
-                              aria-label="Descargar PDF de cotizacion"
-                            >
-                              <Download className="h-4 w-4" />
-                              <span>PDF</span>
-                            </button>
-                            {!hasLinked && (
-                              <button
-                                type="button"
-                                className="history-action-button history-action-button--accent"
-                                onClick={() => setEmitirDoc(item)}
-                                aria-label="Emitir factura o boleta desde esta cotizacion"
-                              >
-                                <Receipt className="h-4 w-4" />
-                                <span>Emitir</span>
+                        <td className="ink-td history-status-cell">
+                          <div className="history-state">
+                            {hasLinked ? (
+                              <span className={`history-document-state history-document-state--${linkedSunat.variant}`}>
+                                <span className="history-linked-number">{item.linked_fiscal_document_number}</span>
+                                <span>{linkedSunat.label}</span>
+                              </span>
+                            ) : <span className="history-unissued-pill">Sin comprobante</span>}
+                            <span className={`history-payment history-payment--${item.payment_status || 'pendiente'}`}>
+                              {!item.payment_status || item.payment_status === 'pendiente' ? 'Por cobrar' : getPaymentStatusLabel(item.payment_status)}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="ink-td history-actions-cell">
+                          <div className="history-row-actions">
+                            {hasLinked ? (
+                              <Link to={`/cotizaciones/${item.linked_fiscal_document_id || item.id}`} className="history-action-button history-action-button--brand">
+                                <Eye className="h-4 w-4" /><span>Ver</span>
+                              </Link>
+                            ) : (
+                              <button type="button" className="history-action-button history-action-button--accent" onClick={() => setEmitirDoc(item)} aria-label="Emitir factura o boleta desde esta cotizacion">
+                                <Receipt className="h-4 w-4" /><span>Emitir</span>
                               </button>
                             )}
-                            <ActionMenu label={`Más acciones de ${getDocumentDisplayNumber(item)}`}>
+                            <ActionMenu label={`Más acciones de ${getDocumentDisplayNumber(item)}`} triggerLabel="" onOpen={() => {
+                              if (hasLinked && item.linked_fiscal_document_id && !linkedFiscalDocument) loadLinkedFiscalDocument(item.linked_fiscal_document_id);
+                            }}>
                               <div>
+                                <Link to={`/cotizaciones/${item.id}`} className="history-actions-mobile-item" aria-label="Ver detalle de cotizacion"><Eye className="h-3.5 w-3.5" />Ver detalle</Link>
+                                <button type="button" className="history-actions-mobile-item" onClick={() => handleOpenPdf(item)} aria-label="Descargar PDF de cotizacion"><Download className="h-3.5 w-3.5" />PDF de la cotización</button>
+                                {hasLinked && linkedFiscalDocument && hasFiscalDownload(linkedFiscalDocument, 'pdf') && (
+                                  <button type="button" className="history-actions-mobile-item" onClick={() => handleOpenPdf(linkedFiscalDocument)}><Download className="h-3.5 w-3.5" />PDF del comprobante</button>
+                                )}
                                 {canEditCommercialQuote(item) && (
                                   <button type="button" className="history-actions-mobile-item" onClick={() => handleEditQuote(item)}>
                                     <PencilLine className="h-3.5 w-3.5" />
@@ -2845,68 +2839,6 @@ export default function CotizacionesPage() {
                             </ActionMenu>
                           </div>
 
-                          <div className="history-actions-mobile">
-                            <ActionMenu label={`Acciones de ${getDocumentDisplayNumber(item)}`} triggerLabel="Acciones">
-                            <div>
-                              <Link to={`/cotizaciones/${item.id}`} className="history-actions-mobile-item">
-                                <Eye className="h-3.5 w-3.5" />
-                                Ver detalle
-                              </Link>
-                              {canEditCommercialQuote(item) && (
-                                <button type="button" className="history-actions-mobile-item" onClick={() => handleEditQuote(item)}>
-                                  <PencilLine className="h-3.5 w-3.5" />
-                                  Editar cotizacion
-                                </button>
-                              )}
-                              <button type="button" className="history-actions-mobile-item" onClick={() => handleDuplicateQuote(item)}>
-                                <Copy className="h-3.5 w-3.5" />
-                                Duplicar
-                              </button>
-                              <button type="button" className="history-actions-mobile-item" onClick={() => handleOpenPdf(item)}>
-                                <Download className="h-3.5 w-3.5" />
-                                Descargar PDF
-                              </button>
-                              <button type="button" className="history-actions-mobile-item" onClick={() => handleCopyShareLink(item)}>
-                                <Share2 className="h-3.5 w-3.5" />
-                                Copiar enlace
-                              </button>
-                              {waLink && (
-                                <button type="button" className="history-actions-mobile-item" onClick={() => handleOpenShareChannel(item, 'whatsapp')}>
-                                  <MessageCircle className="h-3.5 w-3.5" />
-                                  WhatsApp
-                                </button>
-                              )}
-                              {emailLink && (
-                                <button type="button" className="history-actions-mobile-item" onClick={() => handleOpenShareChannel(item, 'email')}>
-                                  <Mail className="h-3.5 w-3.5" />
-                                  Correo
-                                </button>
-                              )}
-                              {waLink && emailLink && (
-                                <button
-                                  type="button"
-                                  className="history-actions-mobile-item"
-                                  onClick={() => handleOpenCombinedShare(item)}
-                                >
-                                  <Send className="h-3.5 w-3.5" />
-                                  WhatsApp + correo
-                                </button>
-                              )}
-                              {!hasLinked && (
-                                <button type="button" className="history-actions-mobile-item" onClick={() => setEmitirDoc(item)}>
-                                  <Receipt className="h-3.5 w-3.5" />
-                                  Emitir
-                                </button>
-                              )}
-                              {canDelete && (
-                                <button type="button" className="history-actions-mobile-item is-danger" onClick={() => handleDeleteQuote(item)}>
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  Eliminar
-                                </button>
-                              )}
-                            </div>
-                            </ActionMenu>
-                          </div>
                         </td>
                       </tr>
                     );
@@ -3089,16 +3021,11 @@ export default function CotizacionesPage() {
               <table className="ink-table fiscal-records-table">
                 <thead>
                   <tr>
-                    <th className="ink-th">F. Emisión</th>
-                    <th className="ink-th">Tipo</th>
-                    <th className="ink-th">Serie-Núm</th>
-                    <th className="ink-th">Cliente</th>
-                    <th className="ink-th text-center">M.</th>
-                    <th className="ink-th text-right">Base Grav.</th>
-                    <th className="ink-th text-right">IGV</th>
-                    <th className="ink-th text-right">Total</th>
-                    <th className="ink-th">Estado SUNAT</th>
-                    <th className="ink-th text-right">Acciones</th>
+                    <th className="ink-th fiscal-identity-cell">Comprobante</th>
+                    <th className="ink-th fiscal-customer-cell">Cliente</th>
+                    <th className="ink-th fiscal-total-cell text-right">Total</th>
+                    <th className="ink-th fiscal-status-cell">Estado SUNAT</th>
+                    <th className="ink-th fiscal-actions-cell text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3126,53 +3053,20 @@ export default function CotizacionesPage() {
                         aria-label={`${docLabel(item.tipo_comprobante)} ${docNum}, ${item.cliente?.razon_social || 'cliente sin nombre'}, ${sym} ${fmt(item.total_venta)}`}
                         style={{ cursor: 'pointer' }}
                       >
-                        <td className="ink-td" data-label="Emisión">
-                          <span className="font-mono-label text-[10px] uppercase">
-                            {formatFiscalDate(item.fecha_emision) || '--'}
-                          </span>
+                        <td className="ink-td fiscal-identity-cell">
+                          <strong className="history-linked-number">{docNum}</strong>
+                          <small>{docLabel(item.tipo_comprobante)} · {formatFiscalDate(item.fecha_emision) || '--'}</small>
                         </td>
-                        <td className="ink-td" data-label="Tipo">
-                          <Badge variant={docVariant(item.tipo_comprobante)}>
-                            {docLabel(item.tipo_comprobante)}
-                          </Badge>
-                        </td>
-                        <td className="ink-td font-mono-label text-xs" data-label="Comprobante">{docNum}</td>
-                        <td className="ink-td" data-label="Cliente">
-                          <div className="flex flex-col">
-                            <span className="font-bold text-xs uppercase">{item.cliente?.razon_social || '--'}</span>
-                            <span className="text-[10px] text-[var(--text-tertiary)]">{item.cliente?.numero_documento || ''}</span>
+                        <td className="ink-td fiscal-customer-cell">
+                          <div className="history-client-cell">
+                            <span className="history-client-name" title={item.cliente?.razon_social}>{item.cliente?.razon_social || '--'}</span>
+                            <small>{item.cliente?.numero_documento || ''}</small>
                           </div>
                         </td>
-                        <td className="ink-td text-center font-mono-label text-[10px]" data-label="Moneda">{sym}</td>
-                        <td className="ink-td text-right font-mono-label text-xs" data-label="Base gravada">
-                          {sym} {fmt(item.total_gravada)}
-                        </td>
-                        <td className="ink-td text-right font-mono-label text-xs" data-label="IGV">
-                          {sym} {fmt(item.total_igv)}
-                        </td>
-                        <td className="ink-td text-right font-bold font-mono-label text-xs" data-label="Total">
-                          {sym} {fmt(item.total_venta)}
-                        </td>
-                        <td className="ink-td" data-label="Estado SUNAT">
+                        <td className="ink-td fiscal-total-cell text-right"><strong className="history-money">{sym} {fmt(item.total_venta)}</strong></td>
+                        <td className="ink-td fiscal-status-cell">
                           {sunatSt ? (
-                            <div
-                              title={sunatSt.tooltip || ''}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                padding: '2px 8px',
-                                fontSize: '9px',
-                                fontWeight: 700,
-                                fontFamily: 'var(--font-mono)',
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.08em',
-                                borderRadius: '2px',
-                                ...(sunatSt.variant === 'success' ? { background: 'var(--color-success-bg)', color: 'var(--color-success)', border: '1px solid rgba(5,150,105,0.2)' }
-                                  : sunatSt.variant === 'danger'  ? { background: 'var(--color-error-bg)', color: 'var(--color-error)', border: '1px solid rgba(220,38,38,0.2)' }
-                                  : { background: 'var(--color-warning-bg)', color: 'var(--color-warning)', border: '1px solid rgba(217,119,6,0.2)' }),
-                              }}
-                            >
+                            <div title={sunatSt.tooltip || ''} className={`history-document-state history-document-state--${sunatSt.variant}`}>
                               <sunatSt.icon style={{ width: '10px', height: '10px' }} />
                               {sunatSt.label}
                             </div>
@@ -3180,7 +3074,7 @@ export default function CotizacionesPage() {
                             <span style={{ color: 'var(--text-tertiary)', fontSize: '11px' }}>—</span>
                           )}
                         </td>
-                        <td className="ink-td" data-label="Acciones">
+                        <td className="ink-td fiscal-actions-cell">
                           <div className="fiscal-record-actions" onClick={(event) => event.stopPropagation()}>
                             <FiscalDocumentActions doc={item} reload={load} />
                           </div>
