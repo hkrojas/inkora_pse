@@ -83,6 +83,7 @@ import { computeDocumentTotals, computeLine } from '../lib/utils/documents';
 import { isPositiveDecimal, normalizeQuantity, normalizeUnitPrice, sumMoney } from '../lib/utils/ublCalculations';
 import { useAuth } from '../context/AuthContext';
 import { getEmissionOutcome } from '../lib/utils/emissionJobs';
+import { fiscalDocumentId } from '../lib/utils/fiscalDelivery';
 
 // ─── Constantes de dominio ────────────────────────────────────────────────────
 
@@ -1014,7 +1015,7 @@ function EmitirModal({ cotizacion, onClose, onSuccess }) {
       const response = await svc.facturar(cotizacion.id, { tipo_comprobante: tipo });
       const outcome = getEmissionOutcome(response, tipo === '01' ? 'Factura' : 'Boleta');
       toast(outcome.message, outcome.toastType);
-      onSuccess();
+      onSuccess(response);
     } catch (err) {
       toast(err.message || 'No se pudo registrar el ingreso de stock.', 'error');
     } finally {
@@ -2380,7 +2381,7 @@ export default function CotizacionesPage() {
   }, []);
 
   const handleEmitirSuccess = (response) => {
-    pendingFiscalSelection.current = response?.resource_id || response?.comprobante_id || response?.id || null;
+    pendingFiscalSelection.current = fiscalDocumentId(response || {});
     setEmitirDoc(null);
     setSelectedFiscal(null);
     setSearch('');

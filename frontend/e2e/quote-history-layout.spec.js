@@ -176,19 +176,27 @@ for (const width of baseline ? [390, 1074, 1440] : [320, 390, 768, 1024, 1074, 1
   }
 }
 
-test('emitir limpia filtros fiscales y selecciona el nuevo comprobante', async ({ browser, baseURL }) => {
-  test.skip(baseline);
-  const h = await openHarness(browser, baseURL, 1440);
-  try {
-    await h.page.goto('/cotizaciones?view=history&q=antigua&desde=2020-01-01&hasta=2020-01-02&moneda=USD');
-    await h.page.getByRole('button', { name: 'Emitir factura o boleta desde esta cotizacion' }).first().click();
-    await h.page.getByRole('button', { name: 'Emitir Factura', exact: true }).click();
-    await expect(h.page.locator('.fiscal-records-table tbody tr').first()).toHaveAttribute('aria-selected', 'true');
-    expect(h.fiscalCalls.at(-1)).toMatchObject({ skip: '0' });
-    for (const key of ['q', 'desde', 'hasta', 'moneda', 'serie', 'numero', 'tipo', 'forma_pago']) expect(h.fiscalCalls.at(-1)[key]).toBeUndefined();
-    h.errors.assertClean();
-  } finally { await h.context.close(); }
-});
+for (const idKey of ['resource_id', 'document_id']) {
+  test(`emitir limpia filtros fiscales y selecciona el nuevo comprobante (${idKey})`, async ({ browser, baseURL }) => {
+    test.skip(baseline);
+    const h = await openHarness(browser, baseURL, 1440);
+    try {
+      await h.page.route(`${apiOrigin}/cotizaciones/1/facturar**`, (route) => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ success: true, queued: true, [idKey]: 104, job_id: 77, job_status: 'queued' }),
+      }));
+      await h.page.goto('/cotizaciones?view=history&q=antigua&desde=2020-01-01&hasta=2020-01-02&moneda=USD');
+      await h.page.getByRole('button', { name: 'Emitir factura o boleta desde esta cotizacion' }).first().click();
+      await h.page.getByRole('button', { name: 'Emitir Factura', exact: true }).click();
+      const rows = h.page.locator('.fiscal-records-table tbody tr');
+      await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true');
+      await expect(rows.nth(1)).toContainText('F001-000004');
+      await expect(rows.nth(0)).not.toHaveAttribute('aria-selected', 'true');
+      expect(h.fiscalCalls.at(-1)).toMatchObject({ skip: '0' });
+      for (const key of ['q', 'desde', 'hasta', 'moneda', 'serie', 'numero', 'tipo', 'forma_pago']) expect(h.fiscalCalls.at(-1)[key]).toBeUndefined();
+      h.errors.assertClean();
+    } finally { await h.context.close(); }
+  });
+}
 
 test('PDF vinculado fuera de la página fiscal se comprueba al abrir Más', async ({ browser, baseURL }) => {
   test.skip(baseline);
