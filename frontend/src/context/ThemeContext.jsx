@@ -1,4 +1,6 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+
+import { applyThemeToRoot, createThemeTransitionController } from '../lib/utils/themeDom.js';
 
 const ThemeContext = createContext(null);
 const THEME_KEY = 'inkora-theme';
@@ -41,35 +43,9 @@ function storeNoise(value) {
   }
 }
 
-function getOriginPoint(origin) {
-  if (typeof window === 'undefined') return { x: '100%', y: '0%' };
-
-  const fallback = { x: `${window.innerWidth - 32}px`, y: '32px' };
-  if (!origin) return fallback;
-
-  const target = origin.currentTarget || origin.target;
-  if (target?.getBoundingClientRect) {
-    const rect = target.getBoundingClientRect();
-    return {
-      x: `${rect.left + rect.width / 2}px`,
-      y: `${rect.top + rect.height / 2}px`,
-    };
-  }
-
-  if (Number.isFinite(origin.clientX) && Number.isFinite(origin.clientY)) {
-    return { x: `${origin.clientX}px`, y: `${origin.clientY}px` };
-  }
-
-  if (Number.isFinite(origin.x) && Number.isFinite(origin.y)) {
-    return { x: `${origin.x}px`, y: `${origin.y}px` };
-  }
-
-  return fallback;
-}
-
 export function ThemeProvider({ children }) {
-  const mountedRef = useRef(false);
-  const transitionTimeoutRef = useRef(null);
+  const transitionRef = useRef(null);
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const [theme, setThemeState] = useState(() => {
     const stored = getStoredTheme();
     return stored || 'system';
@@ -80,94 +56,30 @@ export function ThemeProvider({ children }) {
     return stored === '1';
   });
 
-  const resolvedTheme = theme === 'system' ? getSystemTheme() : theme;
+  const resolvedTheme = theme === 'system' ? systemTheme : theme;
+  const prevResolvedRef = useRef(resolvedTheme);
 
-  const startThemeTransition = useCallback((nextResolvedTheme, origin) => {
-    if (!mountedRef.current || nextResolvedTheme === resolvedTheme || typeof document === 'undefined') {
-      return;
-    }
-
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      return;
-    }
-
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    const isOperationalSurface = Boolean(document.querySelector('.app-dashboard-shell'));
-
-    if (transitionTimeoutRef.current) {
-      window.clearTimeout(transitionTimeoutRef.current);
-    }
-
-    root.classList.remove(
-      'theme-switching',
-      'theme-switching--light',
-      'theme-switching--dark',
-      'theme-switching--from-light',
-      'theme-switching--from-dark',
-      'theme-switching--operational',
-    );
-
-    if (isOperationalSurface) {
-      root.style.setProperty(
-        '--theme-transition-color',
-        resolvedTheme === 'dark' ? '#0f1a10' : '#eef1f4',
-      );
-      root.classList.add('theme-switching', 'theme-switching--operational');
-    } else {
-      const { x, y } = getOriginPoint(origin);
-      root.style.setProperty('--theme-origin-x', x);
-      root.style.setProperty('--theme-origin-y', y);
-      root.classList.add('theme-switching', `theme-switching--${nextResolvedTheme}`);
-    }
-
-    void root.offsetWidth;
-
-    transitionTimeoutRef.current = window.setTimeout(() => {
-      root.classList.remove(
-        'theme-switching',
-        'theme-switching--light',
-        'theme-switching--dark',
-        'theme-switching--from-light',
-        'theme-switching--from-dark',
-        'theme-switching--operational',
-      );
-      root.style.removeProperty('--theme-origin-x');
-      root.style.removeProperty('--theme-origin-y');
-      root.style.removeProperty('--theme-transition-color');
-      transitionTimeoutRef.current = null;
-    }, isOperationalSurface ? 240 : 760);
-  }, [resolvedTheme]);
-
-  useEffect(() => {
-    const root = document.documentElement;
-
-    root.classList.remove('light', 'dark');
-    root.classList.add(resolvedTheme);
-
-    // Keep data-theme for backward compatibility with old CSS
-    root.dataset.theme = resolvedTheme;
-
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-    }
-
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute(
-        'content',
-        resolvedTheme === 'dark' ? '#0f1a10' : '#eef1f4'
-      );
+    if (!transitionRef.current) {
+      transitionRef.current = createThemeTransitionController(root, {
+        raf: (callback) => window.requestAnimationFrame(callback),
+        cancelRaf: (id) => window.cancelAnimationFrame(id),
+        isHidden: () => document.hidden,
+      });
     }
-
+    if (prevResolvedRef.current === resolvedTheme) {
+      applyThemeToRoot(root, resolvedTheme, meta);
+    } else {
+      transitionRef.current.apply(() => applyThemeToRoot(root, resolvedTheme, meta));
+      prevResolvedRef.current = resolvedTheme;
+    }
   }, [resolvedTheme]);
 
-  useEffect(() => {
-    return () => {
-      if (transitionTimeoutRef.current) {
-        window.clearTimeout(transitionTimeoutRef.current);
-        transitionTimeoutRef.current = null;
-      }
-    };
+  useLayoutEffect(() => () => {
+    transitionRef.current?.cancel();
+    transitionRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -180,27 +92,24 @@ export function ThemeProvider({ children }) {
   }, [noise]);
 
   useEffect(() => {
-    if (theme !== 'system') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => setThemeState('system');
+    const handler = (event) => setSystemTheme(event.matches ? 'dark' : 'light');
     mq.addEventListener('change', handler);
+    // Also catch a preference change between initialization and subscription.
+    setSystemTheme(mq.matches ? 'dark' : 'light');
     return () => mq.removeEventListener('change', handler);
-  }, [theme]);
+  }, []);
 
   const setTheme = useCallback((next, origin) => {
-    const nextResolvedTheme = next === 'system' ? getSystemTheme() : next;
-    startThemeTransition(nextResolvedTheme, origin);
     setThemeState(next);
     storeTheme(next);
-  }, [startThemeTransition]);
+  }, []);
 
   const toggleTheme = useCallback((origin) => {
-    const currentResolved = theme === 'system' ? getSystemTheme() : theme;
-    const next = currentResolved === 'dark' ? 'light' : 'dark';
-    startThemeTransition(next, origin);
-    storeTheme(next);
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
     setThemeState(next);
-  }, [startThemeTransition, theme]);
+    storeTheme(next);
+  }, [resolvedTheme]);
 
   const setNoise = useCallback((value) => {
     setNoiseState(value);
@@ -215,8 +124,12 @@ export function ThemeProvider({ children }) {
     });
   }, []);
 
+  const value = useMemo(() => ({
+    theme, resolvedTheme, setTheme, toggleTheme, noise, setNoise, toggleNoise,
+  }), [theme, resolvedTheme, setTheme, toggleTheme, noise, setNoise, toggleNoise]);
+
   return (
-    <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme, toggleTheme, noise, setNoise, toggleNoise }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

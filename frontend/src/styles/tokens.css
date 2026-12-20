@@ -367,56 +367,10 @@ input, textarea, select, button {
   color: var(--color-primary);
 }
 
-@keyframes ink-theme-wipe {
-  0% {
-    clip-path: circle(0vmax at var(--theme-origin-x, 100%) var(--theme-origin-y, 0%));
-    opacity: .8;
-  }
-  62% {
-    opacity: .8;
-  }
-  100% {
-    clip-path: circle(150vmax at var(--theme-origin-x, 100%) var(--theme-origin-y, 0%));
-    opacity: 0;
-  }
-}
-
-html.theme-switching body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 2147483647;
-  pointer-events: none;
-  will-change: clip-path, opacity;
-  background:
-    radial-gradient(circle at var(--theme-origin-x, 100%) var(--theme-origin-y, 0%), rgba(141, 198, 63, .18), transparent 34%),
-    var(--color-bg);
-  animation: ink-theme-wipe 520ms var(--ease-out) both;
-  opacity: .8;
-}
-
-html.theme-switching--dark body::before {
-  background:
-    radial-gradient(circle at var(--theme-origin-x, 100%) var(--theme-origin-y, 0%), rgba(141, 198, 63, .24), transparent 34%),
-    #0f1a10;
-}
-
-html.theme-switching--light body::before {
-  background:
-    radial-gradient(circle at var(--theme-origin-x, 100%) var(--theme-origin-y, 0%), rgba(141, 198, 63, .18), transparent 34%),
-    #eef1f4;
-}
-
-@keyframes ink-theme-settle {
-  from { opacity: .9; }
-  to { opacity: 0; }
-}
-
-html.theme-switching--operational body::before {
-  background: var(--theme-transition-color, var(--color-bg));
-  animation: ink-theme-settle 190ms var(--ease-out) both;
-  opacity: 0;
-  will-change: opacity;
+html.theme-no-transition *,
+html.theme-no-transition *::before,
+html.theme-no-transition *::after {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
