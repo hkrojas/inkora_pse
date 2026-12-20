@@ -22,7 +22,11 @@ A 1074 px el sidebar permanece abierto. La prueba `frontend/e2e/quote-history-la
 Para regenerar las capturas posteriores:
 
 ```powershell
+$env:QUOTE_LAYOUT_CAPTURE = 'after'
 python scripts/run_e2e_local.py --spec frontend/e2e/quote-history-layout.spec.js
+Remove-Item Env:QUOTE_LAYOUT_CAPTURE
 ```
 
 Las capturas anteriores se tomaron sobre la implementación previa al rediseño con el mismo harness y `QUOTE_LAYOUT_CAPTURE=before`. Esa variable únicamente omite las aserciones del diseño nuevo durante una captura de referencia.
+
+Sin la variable, la prueba guarda y adjunta las capturas en el directorio de resultados de Playwright sin modificar estos archivos versionados.

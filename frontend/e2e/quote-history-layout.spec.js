@@ -94,7 +94,9 @@ for (const width of baseline ? [390, 1074, 1440] : [320, 390, 768, 1024, 1074, 1
           if (view === 'fiscal') await expect(table.locator('.fiscal-tracking-badge')).toBeVisible();
           await table.scrollIntoViewIfNeeded();
           if ([390, 1074, 1440].includes(width)) {
-            const folder = path.resolve('..', 'docs', 'artifacts', 'quote-history', baseline ? 'before' : 'after');
+            const folder = process.env.QUOTE_LAYOUT_CAPTURE
+              ? path.resolve('..', 'docs', 'artifacts', 'quote-history', baseline ? 'before' : 'after')
+              : path.dirname(info.outputPath('capture.png'));
             await mkdir(folder, { recursive: true });
             const file = path.join(folder, `${view}-${width}-${theme}.png`);
             await h.page.screenshot({ path: file });
