@@ -5,6 +5,9 @@ async function expectTheme(page, theme, stored = theme) {
   await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
   await expect.poll(() => page.evaluate(() => localStorage.getItem('inkora-theme'))).toBe(stored);
   await expect(page.locator('html')).not.toHaveClass(/theme-no-transition/);
+  // Restoring transitions must not animate the already-applied colors.
+  expect(await page.evaluate(() => document.getAnimations()
+    .filter((animation) => animation instanceof CSSTransition).length)).toBe(0);
   const legacy = await page.evaluate(() => ({
     classes: [...document.documentElement.classList].filter((name) => name.startsWith('theme-switching')),
     variables: ['--theme-origin-x', '--theme-origin-y', '--theme-transition-color']
@@ -26,9 +29,15 @@ async function clickBeforePaint(button, theme, stored = theme) {
       suppressed: root.classList.contains('theme-no-transition'),
       transition: getComputedStyle(element).transitionDuration,
       overlayAnimation: getComputedStyle(document.body, '::before').animationName,
+      // After a painted frame the theme change must not have started any CSS transition.
+      runningTransitions: await new Promise((resolve) => requestAnimationFrame(() => resolve(
+        document.getAnimations().filter((animation) => animation instanceof CSSTransition).length,
+      ))),
     };
   });
-  expect(snapshot).toEqual({ theme, stored, suppressed: true, transition: '0s', overlayAnimation: 'none' });
+  expect(snapshot).toEqual({
+    theme, stored, suppressed: true, transition: '0s', overlayAnimation: 'none', runningTransitions: 0,
+  });
 }
 
 test.describe('tema en la aplicación autenticada', () => {

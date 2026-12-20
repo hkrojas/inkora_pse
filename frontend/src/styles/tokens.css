@@ -367,6 +367,7 @@ input, textarea, select, button {
   color: var(--color-primary);
 }
 
+html.theme-no-transition,
 html.theme-no-transition *,
 html.theme-no-transition *::before,
 html.theme-no-transition *::after {

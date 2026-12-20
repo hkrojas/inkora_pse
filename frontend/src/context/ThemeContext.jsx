@@ -82,6 +82,15 @@ export function ThemeProvider({ children }) {
     transitionRef.current = null;
   }, []);
 
+  // Hidden tabs pause requestAnimationFrame: drop the suppression instead of leaving it pending.
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden) transitionRef.current?.cancel();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
   useEffect(() => {
     const root = document.documentElement;
     if (noise) {
