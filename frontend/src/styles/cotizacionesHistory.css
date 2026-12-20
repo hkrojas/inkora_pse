@@ -83,7 +83,7 @@
   .cotizaciones-page .cotizaciones-history-table thead { display: none; }
   .cotizaciones-page .cotizaciones-history-table tbody { display: grid; gap: 10px; }
   .cotizaciones-page .cotizaciones-history-table tbody tr {
-    display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 2px 6px;
+    display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 2px 6px;
     padding: 8px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface);
   }
   .cotizaciones-page .cotizaciones-history-table tbody td {
@@ -95,7 +95,7 @@
   .cotizaciones-page .cotizaciones-history-table .history-total-cell { grid-area: 1 / 2; align-self: center; }
   .cotizaciones-page .cotizaciones-history-table .history-customer-cell { grid-area: 2 / 1 / auto / -1; }
   .cotizaciones-page .cotizaciones-history-table .history-status-cell { grid-area: 3 / 1; align-self: center; }
-  .cotizaciones-page .cotizaciones-history-table .history-actions-cell { grid-area: 3 / 2; align-self: center; }
+  .cotizaciones-page .cotizaciones-history-table .history-actions-cell { grid-area: 3 / 2; align-self: center; justify-self: end; }
   .history-row-actions > :is(button, a) { min-height: 44px; padding-inline: 8px; }
   .history-state { gap: 0; }
   .history-document-state, .history-unissued-pill { padding: 0 3px; font-size: 9px; line-height: 13px; }
