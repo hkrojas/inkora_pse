@@ -2139,6 +2139,7 @@ export default function CotizacionesPage() {
   const [list, setList]         = useState([]);
   const [historyDocumentTotal, setHistoryDocumentTotal] = useState(0);
   const [fiscalDocs, setFiscalDocs] = useState([]);
+  const [linkedFiscalDocuments, setLinkedFiscalDocuments] = useState({});
   const [fiscalDocumentTotal, setFiscalDocumentTotal] = useState(0);
   const [fiscalCounts, setFiscalCounts] = useState({
     all: 0, draft: 0, emitted: 0, pending: 0, rejected: 0, voided: 0,
@@ -2416,6 +2417,17 @@ export default function CotizacionesPage() {
       URL.revokeObjectURL(url);
     } catch (err) {
       toast(err.message || 'No se pudo descargar el PDF', 'error');
+    }
+  };
+
+  const loadLinkedFiscalDocument = async (id) => {
+    try {
+      const document = await svc.get(id);
+      if (String(document?.id) === String(id) && document.document_kind === 'fiscal_document') {
+        setLinkedFiscalDocuments((current) => ({ ...current, [id]: document }));
+      }
+    } catch {
+      // Optional download: keep it hidden when artifact availability cannot be checked.
     }
   };
 
@@ -2722,7 +2734,8 @@ export default function CotizacionesPage() {
                 <tbody>
                   {historyPageItems.map((item) => {
                     const hasLinked = !!item.linked_fiscal_document_number && item.linked_fiscal_document_status !== 'anulada';
-                    const linkedFiscalDocument = fiscalDocs.find((doc) => String(doc.id) === String(item.linked_fiscal_document_id));
+                    const linkedFiscalDocument = fiscalDocs.find((doc) => String(doc.id) === String(item.linked_fiscal_document_id))
+                      || linkedFiscalDocuments[item.linked_fiscal_document_id];
                     const sym = item.moneda === 'USD' ? '$' : 'S/';
                     const linkedSunat = getLinkedSunatStatus(item);
                     const waLink = getWhatsAppLink(item.cliente, item);
@@ -2770,7 +2783,9 @@ export default function CotizacionesPage() {
                                 <Receipt className="h-4 w-4" /><span>Emitir</span>
                               </button>
                             )}
-                            <ActionMenu label={`Más acciones de ${getDocumentDisplayNumber(item)}`} triggerLabel="">
+                            <ActionMenu label={`Más acciones de ${getDocumentDisplayNumber(item)}`} triggerLabel="" onOpen={() => {
+                              if (hasLinked && item.linked_fiscal_document_id && !linkedFiscalDocument) loadLinkedFiscalDocument(item.linked_fiscal_document_id);
+                            }}>
                               <div>
                                 <Link to={`/cotizaciones/${item.id}`} className="history-actions-mobile-item" aria-label="Ver detalle de cotizacion"><Eye className="h-3.5 w-3.5" />Ver detalle</Link>
                                 <button type="button" className="history-actions-mobile-item" onClick={() => handleOpenPdf(item)} aria-label="Descargar PDF de cotizacion"><Download className="h-3.5 w-3.5" />PDF de la cotización</button>

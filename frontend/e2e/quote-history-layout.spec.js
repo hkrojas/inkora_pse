@@ -56,7 +56,7 @@ async function openHarness(browser, baseURL, width, theme = 'light') {
     else if (pathname === '/cotizaciones/1/facturar') { emitted = true; data = { success: true, queued: true, resource_id: 103, job_id: 77, job_status: 'queued' }; }
     else if (pathname.endsWith('/acciones')) data = { job_id: pathname.includes('/105/') ? 77 : null, job_status: pathname.includes('/105/') ? 'queued' : null, retry_emission: false };
     else if (pathname === '/emission-jobs/77') data = { id: 77, resource_id: 105, status: 'queued', action: 'emit_fiscal_document' };
-    else if (/^\/cotizaciones\/\d+$/.test(pathname)) data = fiscalDocs.find((d) => d.id === Number(pathname.split('/').at(-1))) || quotes[0];
+    else if (/^\/cotizaciones\/\d+$/.test(pathname)) data = fiscalDocs.find((d) => d.id === Number(pathname.split('/').at(-1))) || { ...fiscalDocs[0], id: 106 };
     else if (pathname.endsWith('/pagos') || pathname.endsWith('/guias')) data = [];
     else if (pathname.endsWith('/pdf/download')) return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' });
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) });
@@ -186,6 +186,26 @@ test('emitir limpia filtros fiscales y selecciona el nuevo comprobante', async (
     await expect(h.page.locator('.fiscal-records-table tbody tr').first()).toHaveAttribute('aria-selected', 'true');
     expect(h.fiscalCalls.at(-1)).toMatchObject({ skip: '0' });
     for (const key of ['q', 'desde', 'hasta', 'moneda', 'serie', 'numero', 'tipo', 'forma_pago']) expect(h.fiscalCalls.at(-1)[key]).toBeUndefined();
+    h.errors.assertClean();
+  } finally { await h.context.close(); }
+});
+
+test('PDF vinculado fuera de la página fiscal se comprueba al abrir Más', async ({ browser, baseURL }) => {
+  test.skip(baseline);
+  const h = await openHarness(browser, baseURL, 390);
+  try {
+    await h.page.route(`${apiOrigin}/cotizaciones/page**`, (route) => route.fulfill({
+      contentType: 'application/json', body: JSON.stringify({ items: [{ ...quotes[3], linked_fiscal_document_id: 106 }], total: 1 }),
+    }));
+    await h.page.goto('/cotizaciones?view=history');
+    await h.page.getByRole('button', { name: 'Más acciones de COT-000004' }).click();
+    const pdf = h.page.locator('.ink-action-menu').getByRole('button', { name: 'PDF del comprobante', exact: true });
+    await expect(pdf).toBeVisible();
+    const downloaded = h.page.waitForEvent('download');
+    const request = h.page.waitForRequest(`${apiOrigin}/cotizaciones/106/pdf/download`);
+    await pdf.click();
+    await request;
+    await downloaded;
     h.errors.assertClean();
   } finally { await h.context.close(); }
 });
