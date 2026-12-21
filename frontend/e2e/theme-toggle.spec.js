@@ -5,9 +5,6 @@ async function expectTheme(page, theme, stored = theme) {
   await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
   await expect.poll(() => page.evaluate(() => localStorage.getItem('inkora-theme'))).toBe(stored);
   await expect(page.locator('html')).not.toHaveClass(/theme-no-transition/);
-  // Restoring transitions must not animate the already-applied colors.
-  expect(await page.evaluate(() => document.getAnimations()
-    .filter((animation) => animation instanceof CSSTransition).length)).toBe(0);
   const legacy = await page.evaluate(() => ({
     classes: [...document.documentElement.classList].filter((name) => name.startsWith('theme-switching')),
     variables: ['--theme-origin-x', '--theme-origin-y', '--theme-transition-color']
@@ -20,6 +17,11 @@ async function expectTheme(page, theme, stored = theme) {
 // React flushes discrete click updates at the microtask checkpoint, before paint.
 async function clickBeforePaint(button, theme, stored = theme) {
   const snapshot = await button.evaluate(async (element) => {
+    // Only transitions started by the theme change count; page-entry transitions may still be running.
+    const before = new Set(document.getAnimations());
+    const newTransitions = () => document.getAnimations()
+      .filter((animation) => animation instanceof CSSTransition && !before.has(animation)).length;
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     element.click();
     await Promise.resolve();
     const root = document.documentElement;
@@ -29,14 +31,21 @@ async function clickBeforePaint(button, theme, stored = theme) {
       suppressed: root.classList.contains('theme-no-transition'),
       transition: getComputedStyle(element).transitionDuration,
       overlayAnimation: getComputedStyle(document.body, '::before').animationName,
-      // After a painted frame the theme change must not have started any CSS transition.
-      runningTransitions: await new Promise((resolve) => requestAnimationFrame(() => resolve(
-        document.getAnimations().filter((animation) => animation instanceof CSSTransition).length,
-      ))),
+      // After a painted frame, and once transitions are restored, the change must not animate colors.
+      transitionsAfterPaint: await nextFrame().then(newTransitions),
+      transitionsAfterRestore: await nextFrame().then(nextFrame).then(nextFrame).then(() => (
+        root.classList.contains('theme-no-transition') ? 'still-suppressed' : newTransitions()
+      )),
     };
   });
   expect(snapshot).toEqual({
-    theme, stored, suppressed: true, transition: '0s', overlayAnimation: 'none', runningTransitions: 0,
+    theme,
+    stored,
+    suppressed: true,
+    transition: '0s',
+    overlayAnimation: 'none',
+    transitionsAfterPaint: 0,
+    transitionsAfterRestore: 0,
   });
 }
 
